@@ -1,0 +1,20 @@
+# macOS balast (forbidden mac files)
+.DS_Store
+__MACOSX/
+._*
+
+# IDE settings
+.idea/
+cmake-build-*/
+CMakeLists.txt.user
+.vscode/
+
+# binaries and object files
+*.o
+*.out
+*.exe
+ifj26
+compiler
+
+# Debugging files on Mac
+*.dSYM/
