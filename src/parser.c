@@ -4,6 +4,7 @@
 #include <string.h>
 #include "parser.h"
 
+// TODO: Replace with scanner.h
 typedef  enum {
   TOKEN_KW_IMPORT,
   TOKEN_ID,
@@ -18,11 +19,17 @@ typedef struct {
   char *text;
 } Token;
 
+//Global variable storing the currently processed token
 static Token current_token;
 
+//Forward declaration of the scanner function
 int get_next_token(Token *token);
 
-int check_next_token(Token expected_type) {
+/*
+ *Fetches the next token and verifies its type
+ *Returns 0 (success), 1 (lexical error), 2 (syntax error)
+ */
+int check_next_token(TokenType expected_type) {
   if (get_next_token(&current_token) != 0) {
       return 1;
     }
@@ -33,6 +40,9 @@ int check_next_token(Token expected_type) {
   return 0;
 }
 
+/*
+ *Parses the mandatory program prolog "import ifj26.*\n"
+ */
 int parse_prolog(void) {
   int result;
 
@@ -58,8 +68,29 @@ int parse_prolog(void) {
   if (result != 0)
     return result;
 
+  //Fetch the next token to prepare for further parsing stages
   if (get_next_token(&current_token) != 0)
     return 1;
+
+  return 0;
+}
+
+int parse(void) {
+  int result;
+
+  if (get_next_token(&current_token) != 0) {
+      return 1;
+    }
+
+  result = parse_prolog();
+  if (result != 0) {
+      return result;
+    }
+
+  // TODO: implement parsing of functions and statements
+  if (current_token.type != TOKEN_EOF) {
+      return 2;
+    }
 
   return 0;
 }
