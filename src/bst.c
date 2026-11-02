@@ -2,6 +2,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int safe_height(bst_node_t *root) // helper function for easier work with height and possible NULL ptrs
+{
+    if (root == NULL) return 0;
+
+    return root->height;
+}
+
+static void update_height(bst_node_t *root)
+{
+    if (root == NULL) return;
+
+    int left_height = safe_height(root->left);
+    int right_height = safe_height(root->right);
+
+    root->height = left_height > right_height ? left_height + 1 : right_height + 1;
+}
+
+static bst_node_t *balance_tree(bst_node_t *root)
+{
+    if (root == NULL) return NULL;
+
+    int rot_num = safe_height(root->right) - safe_height(root->left);
+
+    //TODO rotation conditions and logic
+}
 
 bst_node_t *create_node(bst_key_t key, sym_data_t data)
 {
@@ -32,11 +57,11 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
     {
         bst_node_t *new_node = create_node(key, data);
 
-        if (new_node == NULL)
+        if (new_node == NULL) // Memory allocations fails
         return new_node;
 
-        root = new_node;
-        return root;
+        root = new_node; // Newly created node
+        return root; // We return to ptr so that it can be added to the tree
 
     }
 
@@ -49,7 +74,7 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
             return NULL;
         }
 
-        root->left = new_left_node;
+        root->left = new_left_node; // if the allocation does not fail, we assign a new pointer to the left child of root
 
     }
 
@@ -62,17 +87,17 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
             return NULL;
         }
 
-        root->right = new_right_node;
+        root->right = new_right_node; // if the allocation does not fail, we assign a new pointer to the right child of root
 
     }
 
     else
     {
-        root->data = data;
+        root->data = data; // if the keys are identical, we update its data
     }
 
-    // TODO height change
-    //TODO rotations if needed
+    update_height(root); // updates the height of the current node (root)
+    //TODO rotations if needed (balance_tree(root);)
 
     return root;
 }
