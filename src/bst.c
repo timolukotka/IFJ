@@ -19,9 +19,34 @@ static void update_height(bst_node_t *root)
     root->height = left_height > right_height ? left_height + 1 : right_height + 1;
 }
 
-static bst_node_t *rotate_left(bst_node_t *root);
-static bst_node_t *rotate_right(bst_node_t *root);
-//TODO figure out the rotations :(
+static bst_node_t* rotate_left(bst_node_t *root)
+{
+    bst_node_t *node_b = root->right;
+    root->right = node_b->left;
+    node_b->left = root;
+    root = node_b;
+
+    update_height(root->left);
+    update_height(root->right);
+    update_height(root);
+
+    return root;
+}
+
+
+static bst_node_t* rotate_right(bst_node_t *root)
+{
+    bst_node_t *node_b = root->left;
+    root->left = node_b->right;
+    node_b->right = root;
+    root = node_b;
+
+    update_height(root->right);
+    update_height(root->left);
+    update_height(root);
+
+    return root;
+}
 
 static bst_node_t *balance_tree(bst_node_t *root)
 {
@@ -135,12 +160,17 @@ bst_node_t *search_tree(bst_node_t *root, bst_key_t key)
     if (root->key == key)
         return root;
 
-    if (key < root->key)
+    if (strcmp(key, root->key) < 0)
     {
         return search_tree(root->left, key);
     }
 
-    return search_tree(root->right, key);
+    else if (strcmp(key, root->key) > 0)
+    {
+        return search_tree(root->right, key);
+    }
+
+    return root;
 }
 
 void bst_delete_tree(bst_node_t *root)
@@ -150,6 +180,7 @@ void bst_delete_tree(bst_node_t *root)
     if (root->left != NULL) bst_delete_tree(root->left);
     if (root->right != NULL) bst_delete_tree(root->right);
 
+    free(root->key);
     free(root);
 }
 
