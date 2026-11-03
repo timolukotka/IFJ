@@ -19,13 +19,39 @@ static void update_height(bst_node_t *root)
     root->height = left_height > right_height ? left_height + 1 : right_height + 1;
 }
 
+static bst_node_t *rotate_left(bst_node_t *root);
+static bst_node_t *rotate_right(bst_node_t *root);
+//TODO figure out the rotations :(
+
 static bst_node_t *balance_tree(bst_node_t *root)
 {
     if (root == NULL) return NULL;
 
     int rot_num = safe_height(root->right) - safe_height(root->left);
 
-    //TODO rotation conditions and logic
+    if (rot_num == -2)
+    {
+        if (safe_height(root->left->left) >= safe_height(root->left->right))
+        {
+            return rotate_right(root);
+        }
+
+        root->left = rotate_left(root->left);
+        return rotate_right(root);
+    }
+
+    else if (rot_num == 2)
+    {
+        if (safe_height(root->right->right) >= safe_height(root->right->left))
+        {
+            return rotate_left(root);
+        }
+
+        root->right = rotate_right(root->right);
+        return rotate_left(root);
+    }
+
+    return root;
 }
 
 bst_node_t *create_node(bst_key_t key, sym_data_t data)
@@ -97,7 +123,8 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
     }
 
     update_height(root); // updates the height of the current node (root)
-    //TODO rotations if needed (balance_tree(root);)
+
+    root = balance_tree(root); // balances the tree
 
     return root;
 }
