@@ -12,7 +12,7 @@
 
 typedef struct elem
 {
-    bst_node_t *root;
+    bst_node_t *tree;
     struct elem *next;
 } elem_t;
 
