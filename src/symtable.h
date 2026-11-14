@@ -36,7 +36,7 @@ typedef struct
 
 
 // Initialises an empty table of symbols and its stack of scopes
-void innit_symtable(sym_table_t *symtable);
+bool innit_symtable(sym_table_t *symtable);
 
 //  ========================== SCOPES ==========================
 

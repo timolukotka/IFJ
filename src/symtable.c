@@ -38,3 +38,50 @@ static bool is_empty(stack_t *s)
     return (s->top == NULL);
 }
 
+bool init_symtable(sym_table_t *table)
+{
+    if (table == NULL) return false;
+
+    // Global scope is set to empty
+    table->tree_root = NULL;
+
+    // Allocating stack of the levels of scope
+    table->current_levels = (stack_t *)malloc(sizeof(stack_t));
+    if (table->current_levels == NULL) return false;
+
+    init_stack(table->current_levels);
+
+    // Pushing the empty avl tree to the top of the stack
+    if (!push(table->current_levels, NULL))
+    {
+        free(table->current_levels);
+        return false;
+    }
+
+    return true;
+}
+
+bool symtable_enter_scope(sym_table_t *table)
+{
+    if (table == NULL) return false;
+    if (table->current_levels == NULL) return false;
+
+    bool success = push(table->current_levels, NULL);
+    if (!success)
+    {
+        return false;
+    }
+
+    return true;
+}
+
+void symtable_exit_scope(sym_table_t *table)
+{
+    if (table == NULL) return;
+    if (table->current_levels == NULL) return;
+    if (table->current_levels->top == NULL)
+
+    bst_delete_tree(table->current_levels->top->tree);
+    pop(table->current_levels);
+}
+
