@@ -7,9 +7,14 @@
 
 #include "scanner.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #define MAX_INDENT_STACK 256
+
+#define SCANNER_SUCCESS 0
+#define LEXICAL_ERROR   1
+#define INTERNAL_ERROR  99
 
 /**
  * @brief Internal scanner state tracking line, column, parentheses depth, and indentation
@@ -21,9 +26,76 @@ static struct {
     int paren_depth;
     int line;
     int column;
+    int prev_line_end_col;
+    int saved_char;
+    int unget_depth;
     bool at_line_start;
     bool eof_reached;
 } scanner_state;
+
+/**
+ * @brief Reads one character from stdin (or 2nd-level lookahead slot) and updates line/column.
+ */
+static int next_char(void)
+{
+    int c;
+    if (scanner_state.unget_depth == 2) {
+        c = scanner_state.saved_char;
+        scanner_state.unget_depth = 1;
+    } else {
+        c = getchar();
+        if (scanner_state.unget_depth == 1) {
+            scanner_state.unget_depth = 0;
+        }
+    }
+
+    if (c == '\n') {
+        scanner_state.prev_line_end_col = scanner_state.column;
+        scanner_state.line++;
+        scanner_state.column = 1;
+    } else if (c != EOF) {
+        scanner_state.column++;
+    }
+    return c;
+}
+
+/**
+ * @brief Pushes one character back onto stdin (with a fallback slot for 2-char lookahead)
+ * and restores line and column counters.
+ */
+static void unget_char(int c)
+{
+    if (c == EOF) {
+        return;
+    }
+
+    if (scanner_state.unget_depth == 0) {
+        ungetc(c, stdin);
+        scanner_state.unget_depth = 1;
+    } else {
+        scanner_state.saved_char = c;
+        scanner_state.unget_depth = 2;
+    }
+
+    if (c == '\n') {
+        scanner_state.line--;
+        scanner_state.column = scanner_state.prev_line_end_col;
+    } else {
+        scanner_state.column--;
+    }
+}
+
+/**
+* @brief Initializes a valueless token (operators, keywords, punctuation) and zeroes its payload.
+*/
+ 
+static void init_token(Token *token, TokenType type, int line, int column)
+{
+    token->type = type;
+    token->value.int_val = 0;
+    token->line = line;
+    token->column = column;
+}
 
 void scanner_init(void)
 {
@@ -33,6 +105,9 @@ void scanner_init(void)
     scanner_state.paren_depth = 0;
     scanner_state.line = 1;
     scanner_state.column = 1;
+    scanner_state.prev_line_end_col = 1;
+    scanner_state.saved_char = EOF;
+    scanner_state.unget_depth = 0;
     scanner_state.at_line_start = true;
     scanner_state.eof_reached = false;
 }
@@ -40,15 +115,35 @@ void scanner_init(void)
 int get_next_token(Token *token)
 {
     if (token == NULL) {
-        return 99;
+        return INTERNAL_ERROR;
     }
 
-    token->type = TOKEN_EOF;
-    token->value.int_val = 0;
-    token->line = scanner_state.line;
-    token->column = scanner_state.column;
+    for (;;) {
+        int tok_line = scanner_state.line;
+        int tok_col = scanner_state.column;
+        int c = next_char();
 
-    return 0;
+        if (c == ' ' || c == '\t' || c == '\r') {
+            continue;
+        }
+
+        if (c == '\n') {
+            if (scanner_state.paren_depth > 0) {
+                continue;
+            }
+            scanner_state.at_line_start = true;
+            init_token(token, TOKEN_NEWLINE, tok_line, tok_col);
+            return SCANNER_SUCCESS;
+        }
+
+        if (c == EOF) {
+            init_token(token, TOKEN_EOF, tok_line, tok_col);
+            return SCANNER_SUCCESS;
+        }
+
+        unget_char(c);
+        return LEXICAL_ERROR;
+    }
 }
 
 void token_free(Token *token)
