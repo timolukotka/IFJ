@@ -141,8 +141,80 @@ int get_next_token(Token *token)
             return SCANNER_SUCCESS;
         }
 
-        unget_char(c);
-        return LEXICAL_ERROR;
+        switch (c) {
+            case '+':
+                init_token(token, TOKEN_PLUS, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '-':
+                init_token(token, TOKEN_MINUS, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '*':
+                init_token(token, TOKEN_MUL, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '/':
+                init_token(token, TOKEN_DIV, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '(':
+                scanner_state.paren_depth++;
+                init_token(token, TOKEN_LPAREN, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case ')':
+                if (scanner_state.paren_depth > 0) {
+                    scanner_state.paren_depth--;
+                }
+                init_token(token, TOKEN_RPAREN, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case ':':
+                init_token(token, TOKEN_COLON, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case ',':
+                init_token(token, TOKEN_COMMA, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '.':
+                init_token(token, TOKEN_DOT, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            case '=': {
+                int next = next_char();
+                if (next == '=') {
+                    init_token(token, TOKEN_EQ, tok_line, tok_col);
+                } else {
+                    unget_char(next);
+                    init_token(token, TOKEN_ASSIGN, tok_line, tok_col);
+                }
+                return SCANNER_SUCCESS;
+            }
+            case '!': {
+                int next = next_char();
+                if (next == '=') {
+                    init_token(token, TOKEN_NEQ, tok_line, tok_col);
+                    return SCANNER_SUCCESS;
+                }
+                unget_char(next);
+                return LEXICAL_ERROR;
+            }
+            case '<': {
+                int next = next_char();
+                if (next == '=') {
+                    init_token(token, TOKEN_LTE, tok_line, tok_col);
+                } else {
+                    unget_char(next);
+                    init_token(token, TOKEN_LT, tok_line, tok_col);
+                }
+                return SCANNER_SUCCESS;
+            }
+            case '>': {
+                int next = next_char();
+                if (next == '=') {
+                    init_token(token, TOKEN_GTE, tok_line, tok_col);
+                } else {
+                    unget_char(next);
+                    init_token(token, TOKEN_GT, tok_line, tok_col);
+                }
+                return SCANNER_SUCCESS;
+            }
+            default:
+                return LEXICAL_ERROR;
+        }
     }
 }
 
