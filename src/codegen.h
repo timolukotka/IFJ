@@ -1,6 +1,5 @@
-//
-// Created by slpet on 10/18/2026.
-//
+// project: IFJ26 Compiler
+// Author: Petronela Slaninakova <xslanip00>
 
 #ifndef IFJ_CODEGEN_H
 #define IFJ_CODEGEN_H
@@ -25,7 +24,8 @@ void gen_return (void);
 // instruction MOVE for every data type
 void gen_move_var (const char *dest_frame, const char *dest_name,
                    const char *src_frame, const char *src_name);
-void gen_move_int (const char *dest_frame, const char *dest_name, int value);
+void gen_move_int (const char *dest_frame, const char *dest_name,
+                   long long value);
 void gen_move_float (const char *dest_frame, const char *dest_name,
                      double value);
 void gen_move_string (const char *dest_frame, const char *dest_name,
@@ -35,7 +35,7 @@ void gen_move_nil (const char *dest_frame, const char *dest_name);
 
 // data stack operations
 void gen_pushs_var (const char *frame, const char *name);
-void gen_pushs_int (int value);
+void gen_pushs_int (long long value);
 void gen_pushs_float (double value);
 void gen_pushs_string (const char *value);
 void gen_pushs_bool (bool value);
@@ -124,7 +124,7 @@ void gen_int2strs (void);
 void gen_read (const char *dst_frame, const char *dst_name, const char *type);
 
 void gen_write_var (const char *src_frame, const char *src_name);
-void gen_write_int (int value);
+void gen_write_int (long long value);
 void gen_write_float (double value);
 void gen_write_string (const char *value);
 void gen_write_bool (bool value);
@@ -191,7 +191,7 @@ void gen_exit_int (int exit_code);
 void gen_break (void);
 
 void gen_dprint_var (const char *src_frame, const char *src_name);
-void gen_dprint_int (int value);
+void gen_dprint_int (long long value);
 void gen_dprint_float (double value);
 void gen_dprint_string (const char *value);
 void gen_dprint_bool (bool value);

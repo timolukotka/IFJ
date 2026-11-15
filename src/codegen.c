@@ -1,10 +1,8 @@
-//
-// Created by slpet on 10/18/2026.
-//
+// project: IFJ26 Compiler
+// Author: Petronela Slaninakova <xslanip00>
 
 #include "codegen.h"
 #include <stdio.h>
-#include <string.h>
 
 void
 gen_header (void)
@@ -80,9 +78,9 @@ gen_move_var (const char *dest_frame, const char *dest_name,
 }
 
 void
-gen_move_int (const char *dest_frame, const char *dest_name, int value)
+gen_move_int (const char *dest_frame, const char *dest_name, long long value)
 {
-  printf ("MOVE %s@%s int@%d\n", dest_frame, dest_name, value);
+  printf ("MOVE %s@%s int@%lld\n", dest_frame, dest_name, value);
 }
 
 void
@@ -96,7 +94,7 @@ void
 gen_move_string (const char *dest_frame, const char *dest_name,
                  const char *value)
 {
-  printf ("MOVE %s@%s string@\n", dest_frame, dest_name);
+  printf ("MOVE %s@%s string@", dest_frame, dest_name);
   print_escaped_string (value);
   printf ("\n");
 }
@@ -123,9 +121,9 @@ gen_pushs_var (const char *frame, const char *name)
 }
 
 void
-gen_pushs_int (int value)
+gen_pushs_int (long long value)
 {
-  printf ("PUSHS int@%d\n", value);
+  printf ("PUSHS int@%lld\n", value);
 }
 
 void
@@ -427,9 +425,9 @@ gen_write_var (const char *src_frame, const char *src_name)
 }
 
 void
-gen_write_int (int value)
+gen_write_int (long long value)
 {
-  printf ("WRITE int@%d\n", value);
+  printf ("WRITE int@%lld\n", value);
 }
 
 void
@@ -645,9 +643,9 @@ gen_dprint_var (const char *src_frame, const char *src_name)
 }
 
 void
-gen_dprint_int (int value)
+gen_dprint_int (long long value)
 {
-  printf ("DPRINT int@%d\n", value);
+  printf ("DPRINT int@%lld\n", value);
 }
 
 void
