@@ -19,3 +19,5 @@ compiler
 
 # Debugging files on Mac
 *.dSYM/
+
+!tests/expected_out/*.out
