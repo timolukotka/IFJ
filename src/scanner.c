@@ -97,6 +97,52 @@ static void init_token(Token *token, TokenType type, int line, int column)
     token->column = column;
 }
 
+/**
+ * @brief Skips a single-line comment ('//' already read) until newline or EOF.
+ */
+static void skip_line_comment(void)
+{
+    int c;
+    while ((c = next_char()) != EOF && c != '\n') {
+        // Ignore characters inside line comment
+    }
+    if (c == '\n') {
+        unget_char(c);
+    }
+}
+
+/**
+ * @brief Skips a nested block comment, opening slash-star already read
+ *
+ * @return 0 on success, or 1 (LEXICAL_ERROR) if EOF is reached before closing.
+ */
+static int skip_block_comment(void)
+{
+    int depth = 1;
+    while (depth > 0) {
+        int c = next_char();
+        if (c == EOF) {
+            return LEXICAL_ERROR;
+        }
+        if (c == '/') {
+            int next = next_char();
+            if (next == '*') {
+                depth++;
+            } else {
+                unget_char(next);
+            }
+        } else if (c == '*') {
+            int next = next_char();
+            if (next == '/') {
+                depth--;
+            } else {
+                unget_char(next);
+            }
+        }
+    }
+    return SCANNER_SUCCESS;
+}
+
 void scanner_init(void)
 {
     scanner_state.indent_stack[0] = 0;
@@ -151,9 +197,23 @@ int get_next_token(Token *token)
             case '*':
                 init_token(token, TOKEN_MUL, tok_line, tok_col);
                 return SCANNER_SUCCESS;
-            case '/':
+            case '/': {
+                int next = next_char();
+                if (next == '/') {
+                    skip_line_comment();
+                    continue;
+                }
+                if (next == '*') {
+                    int err = skip_block_comment();
+                    if (err != SCANNER_SUCCESS) {
+                        return err;
+                    }
+                    continue;
+                }
+                unget_char(next);
                 init_token(token, TOKEN_DIV, tok_line, tok_col);
                 return SCANNER_SUCCESS;
+            }
             case '(':
                 scanner_state.paren_depth++;
                 init_token(token, TOKEN_LPAREN, tok_line, tok_col);
