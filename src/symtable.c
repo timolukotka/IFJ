@@ -85,3 +85,33 @@ void symtable_exit_scope(sym_table_t *table)
     pop(table->current_levels);
 }
 
+sym_data_t* symtable_search_local(sym_table_t *symtable, const char *key)
+{
+    if (symtable == NULL) return NULL;
+    if (symtable->current_levels == NULL) return NULL;
+    if (symtable->current_levels->top == NULL) return NULL;
+
+    bst_node_t *found = search_tree(symtable->current_levels->top->tree, key);
+
+    if (found == NULL) return NULL;
+    return &(found->data);
+}
+
+sym_data_t* symtable_search(sym_table_t *symtable, const char *key)
+{
+    if (symtable == NULL) return NULL;
+    if (symtable->current_levels == NULL) return NULL;
+    if (symtable->current_levels->top == NULL) return NULL;
+
+    elem_t *current_elem = symtable->current_levels->top;
+
+    while (current_elem != NULL)
+    {
+        bst_node_t *found = search_tree(current_elem->tree, key);
+        if (found != NULL) return &(found->data);
+
+        current_elem = current_elem->next;
+    }
+
+    return NULL;
+}
