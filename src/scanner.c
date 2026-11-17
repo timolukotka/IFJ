@@ -143,6 +143,101 @@ static int skip_block_comment(void)
     return SCANNER_SUCCESS;
 }
 
+/**
+ * @brief Checks leading spaces at the start of a line and emits INDENT or DEDENT tokens.
+ * Blank lines and comment-only lines are ignored without changing indentation.
+ */
+static int handle_line_indentation(Token *token, bool *emitted)
+{
+    *emitted = false;
+    int indent_cols = 0;
+    bool has_leading_tab = false;
+    bool seen_block_comment = false;
+    int line_start = scanner_state.line;
+
+    for (;;) {
+        int c = next_char();
+
+        if (c == ' ') {
+            if (!seen_block_comment) {
+                indent_cols++;
+            }
+        } else if (c == '\t') {
+            if (!seen_block_comment) {
+                has_leading_tab = true;
+                indent_cols++;
+            }
+        } else if (c == '\r') {
+            continue;
+        } else if (c == '\n') {
+            // Blank or comment-only line: reset count and move to the next line
+            indent_cols = 0;
+            has_leading_tab = false;
+            seen_block_comment = false;
+            line_start = scanner_state.line;
+        } else if (c == '/') {
+            int next = next_char();
+            if (next == '/') {
+                skip_line_comment();
+            } else if (next == '*') {
+                int err = skip_block_comment();
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
+                seen_block_comment = true;
+            } else {
+                unget_char(next);
+                unget_char(c);
+                break;
+            }
+        } else if (c == EOF) {
+            scanner_state.at_line_start = false;
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        } else {
+            unget_char(c);
+            break;
+        }
+    }
+
+    scanner_state.at_line_start = false;
+
+    if (has_leading_tab) {
+        return LEXICAL_ERROR;
+    }
+
+    int current_indent = scanner_state.indent_stack[scanner_state.indent_top];
+
+    if (indent_cols > current_indent) {
+        if (scanner_state.indent_top + 1 >= MAX_INDENT_STACK) {
+            return INTERNAL_ERROR;
+        }
+        scanner_state.indent_stack[++scanner_state.indent_top] = indent_cols;
+        init_token(token, TOKEN_INDENT, line_start, 1);
+        *emitted = true;
+        return SCANNER_SUCCESS;
+    }
+
+    if (indent_cols < current_indent) {
+        while (scanner_state.indent_top > 0 &&
+               scanner_state.indent_stack[scanner_state.indent_top] > indent_cols) {
+            scanner_state.indent_top--;
+            scanner_state.dedents_pending++;
+        }
+
+        if (scanner_state.indent_stack[scanner_state.indent_top] != indent_cols) {
+            return LEXICAL_ERROR;
+        }
+
+        scanner_state.dedents_pending--;
+        init_token(token, TOKEN_DEDENT, line_start, 1);
+        *emitted = true;
+        return SCANNER_SUCCESS;
+    }
+
+    return SCANNER_SUCCESS;
+}
+
 void scanner_init(void)
 {
     scanner_state.indent_stack[0] = 0;
@@ -164,7 +259,24 @@ int get_next_token(Token *token)
         return INTERNAL_ERROR;
     }
 
+    if (scanner_state.dedents_pending > 0) {
+        scanner_state.dedents_pending--;
+        init_token(token, TOKEN_DEDENT, scanner_state.line, 1);
+        return SCANNER_SUCCESS;
+    }
+
     for (;;) {
+        if (scanner_state.at_line_start && scanner_state.paren_depth == 0) {
+            bool emitted = false;
+            int err = handle_line_indentation(token, &emitted);
+            if (err != SCANNER_SUCCESS) {
+                return err;
+            }
+            if (emitted) {
+                return SCANNER_SUCCESS;
+            }
+        }
+
         int tok_line = scanner_state.line;
         int tok_col = scanner_state.column;
         int c = next_char();
@@ -183,6 +295,15 @@ int get_next_token(Token *token)
         }
 
         if (c == EOF) {
+            if (scanner_state.indent_top > 0) {
+                while (scanner_state.indent_top > 0) {
+                    scanner_state.indent_top--;
+                    scanner_state.dedents_pending++;
+                }
+                scanner_state.dedents_pending--;
+                init_token(token, TOKEN_DEDENT, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            }
             init_token(token, TOKEN_EOF, tok_line, tok_col);
             return SCANNER_SUCCESS;
         }
