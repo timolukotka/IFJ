@@ -9,6 +9,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#include "dynamic_string.h"
 
 #define MAX_INDENT_STACK 256
 
@@ -238,6 +241,139 @@ static int handle_line_indentation(Token *token, bool *emitted)
     return SCANNER_SUCCESS;
 }
 
+/**
+ * @brief Keyword and built-in type lookup table.
+ */
+static const struct {
+    const char *word;
+    TokenType type;
+} keywords[] = {
+    { "def",    TOKEN_KW_DEF },
+    { "if",     TOKEN_KW_IF },
+    { "then",   TOKEN_KW_THEN },
+    { "else",   TOKEN_KW_ELSE },
+    { "while",  TOKEN_KW_WHILE },
+    { "val",    TOKEN_KW_VAL },
+    { "var",    TOKEN_KW_VAR },
+    { "return", TOKEN_KW_RETURN },
+    { "import", TOKEN_KW_IMPORT },
+    { "Int",    TOKEN_TYPE_INT },
+    { "Double", TOKEN_TYPE_DOUBLE },
+    { "String", TOKEN_TYPE_STRING },
+    { "Unit",   TOKEN_TYPE_UNIT },
+};
+
+/**
+ * @brief True for ASCII letters and underscore (valid first char of an identifier).
+ */
+static bool is_ident_start(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+/**
+ * @brief True for ASCII letters, digits, and underscore (valid inner identifier char).
+ */
+static bool is_ident_char(int c)
+{
+    return is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+/**
+ * @brief Reads identifier characters into @p ds, starting with @p first.
+ * Stops at the first non-identifier character and pushes it back.
+ *
+ * @return 0 on success, 99 on allocation failure.
+ */
+static int read_ident_chars(DynamicString *ds, int first)
+{
+    if (ds_append_char(ds, (char)first) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+
+    int c;
+    while (is_ident_char(c = next_char())) {
+        if (ds_append_char(ds, (char)c) != DS_SUCCESS) {
+            return INTERNAL_ERROR;
+        }
+    }
+    unget_char(c);
+    return SCANNER_SUCCESS;
+}
+
+/**
+ * @brief Scans an identifier or keyword whose first character is @p first.
+ *
+ * @return 0 on success, 1 for a standalone '_', 99 on allocation failure.
+ */
+static int scan_identifier(Token *token, int first, int line, int column)
+{
+    DynamicString ds;
+    if (ds_init(&ds) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+
+    int err = read_ident_chars(&ds, first);
+    if (err != SCANNER_SUCCESS) {
+        ds_free(&ds);
+        return err;
+    }
+
+    // A lone '_' is not a valid identifier
+    if (strcmp(ds.data, "_") == 0) {
+        ds_free(&ds);
+        return LEXICAL_ERROR;
+    }
+
+    size_t kw_count = sizeof(keywords) / sizeof(keywords[0]);
+    for (size_t i = 0; i < kw_count; i++) {
+        if (strcmp(ds.data, keywords[i].word) == 0) {
+            ds_free(&ds);
+            init_token(token, keywords[i].type, line, column);
+            return SCANNER_SUCCESS;
+        }
+    }
+
+    init_token(token, TOKEN_IDENTIFIER, line, column);
+    token->value.str_val = ds_take(&ds);
+    return SCANNER_SUCCESS;
+}
+
+/**
+ * @brief Scans an annotation ('@' already read). Only '@main' is valid.
+ *
+ * @return 0 on success, 1 for any other annotation, 99 on allocation failure.
+ */
+static int scan_annotation(Token *token, int line, int column)
+{
+    int c = next_char();
+    if (!is_ident_start(c)) {
+        unget_char(c);
+        return LEXICAL_ERROR;
+    }
+
+    DynamicString ds;
+    if (ds_init(&ds) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+
+    int err = read_ident_chars(&ds, c);
+    if (err != SCANNER_SUCCESS) {
+        ds_free(&ds);
+        return err;
+    }
+
+    bool is_main = strcmp(ds.data, "main") == 0;
+    ds_free(&ds);
+
+    if (!is_main) {
+        return LEXICAL_ERROR;
+    }
+
+    init_token(token, TOKEN_MAIN_ANNOTATION, line, column);
+    return SCANNER_SUCCESS;
+}
+
 void scanner_init(void)
 {
     scanner_state.indent_stack[0] = 0;
@@ -306,6 +442,14 @@ int get_next_token(Token *token)
             }
             init_token(token, TOKEN_EOF, tok_line, tok_col);
             return SCANNER_SUCCESS;
+        }
+
+        if (is_ident_start(c)) {
+            return scan_identifier(token, c, tok_line, tok_col);
+        }
+
+        if (c == '@') {
+            return scan_annotation(token, tok_line, tok_col);
         }
 
         switch (c) {
