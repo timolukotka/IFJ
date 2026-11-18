@@ -19,6 +19,7 @@ typedef  enum {
   TOKEN_AT,
   TOKEN_ID,
   TOKEN_INT_LIT,
+  TOKEN_DOUBLE_LIT,
   TOKEN_STRING_LIT,
   TOKEN_UNIT_LIT,
   TOKEN_LPAREN,
@@ -70,7 +71,7 @@ static int is_type(TokenType type) {
  *Checks if the given token represents a literal value
  */
 static int is_literal(TokenType type) {
-  return (type == TOKEN_INT_LIT || type == TOKEN_STRING_LIT || type == TOKEN_UNIT_LIT);
+  return (type == TOKEN_INT_LIT || type == TOKEN_DOUBLE_LIT || type == TOKEN_STRING_LIT || type == TOKEN_UNIT_LIT);
 }
 
 /*
@@ -520,8 +521,7 @@ static int parse_arguments(void) {
 /*
  *Parses statement starting with identifier: assignment or function call or standalone identifier
  */
-static int parse_id_statement(void)
-{
+static int parse_id_statement(void) {
   int result;
 
   //Fetch token after identifier can be "=", "(", EOL (standalone expression)
@@ -565,6 +565,41 @@ static int parse_id_statement(void)
     return 0;
   } else if (current_token.type == TOKEN_EOL) {
     //Standalone identifier expression (implicit return: result\n)
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    return 0;
+  } else if (is_arithmetic(current_token.type)) {
+    while (is_arithmetic(current_token.type)) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      if (is_literal(current_token.type)) {
+        if (get_next_token(&current_token) != 0)
+          return 1;
+        } else if (current_token.type == TOKEN_ID) {
+          if (get_next_token(&current_token) != 0)
+            return 1;
+
+          if (current_token.type == TOKEN_LPAREN) {
+            if (get_next_token(&current_token) != 0)
+              return 1;
+
+            result = parse_arguments();
+            if (result != 0)
+              return result;
+
+            if (get_next_token(&current_token) != 0)
+              return 1;
+          }
+        } else {
+          return 2;
+        }
+      }
+
+    if (current_token.type != TOKEN_EOL)
+      return 2;
+
     if (get_next_token(&current_token) != 0)
       return 1;
 
