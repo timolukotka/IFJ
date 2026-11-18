@@ -7,6 +7,7 @@
 
 #include "scanner.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -374,6 +375,162 @@ static int scan_annotation(Token *token, int line, int column)
     return SCANNER_SUCCESS;
 }
 
+/**
+ * @brief True for ASCII decimal digits.
+ */
+static bool is_digit(int c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/**
+ * @brief Reads a run of digits into @p ds. Underscores are allowed only
+ * strictly between two digits and are not copied into @p ds.
+ *
+ * @return 0 on success, 1 if the run is empty or an underscore is misplaced,
+ *         99 on allocation failure.
+ */
+static int read_digit_run(DynamicString *ds)
+{
+    int c = next_char();
+    if (!is_digit(c)) {
+        unget_char(c);
+        return LEXICAL_ERROR;
+    }
+
+    for (;;) {
+        if (ds_append_char(ds, (char)c) != DS_SUCCESS) {
+            return INTERNAL_ERROR;
+        }
+
+        c = next_char();
+        if (c == '_') {
+            // '_' must be followed by another digit
+            c = next_char();
+            if (!is_digit(c)) {
+                unget_char(c);
+                return LEXICAL_ERROR;
+            }
+        } else if (!is_digit(c)) {
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        }
+    }
+}
+
+/**
+ * @brief Scans an Int or Double literal whose first digit is @p first.
+ *
+ * A number is made of up to 4 parts:
+ *   1. Integer part  (required)  e.g. 42, 1_000
+ *   2. Fraction      (optional)  '.' followed by digits, e.g. .5
+ *   3. Exponent      (optional)  'e'/'E', optional '+'/'-', digits, e.g. e-3
+ *   4. Suffix        (optional)  'd' or 'D'
+ *
+ * Only part 1         -> Int     (42, 1_000)
+ * Any of parts 2-4    -> Double  (3.14, 1e3, 1.5e-3, 2d)
+ *
+ * @return 0 on success, 1 on malformed number, 99 on allocation failure.
+ */
+static int scan_number(Token *token, int first, int line, int column)
+{
+    DynamicString ds;
+    if (ds_init(&ds) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+
+    // Integer part (re-read the first digit so read_digit_run sees it)
+    unget_char(first);
+    int err = read_digit_run(&ds);
+    if (err != SCANNER_SUCCESS) {
+        ds_free(&ds);
+        return err;
+    }
+
+    // Leading zeros are not allowed (e.g. "05", "0_0")
+    if (ds.data[0] == '0' && ds.length > 1) {
+        ds_free(&ds);
+        return LEXICAL_ERROR;
+    }
+
+    bool is_double = false;
+    int c = next_char();
+
+    // Fractional part: '.' must be followed by a digit
+    if (c == '.') {
+        is_double = true;
+        if (ds_append_char(&ds, '.') != DS_SUCCESS) {
+            ds_free(&ds);
+            return INTERNAL_ERROR;
+        }
+        err = read_digit_run(&ds);
+        if (err != SCANNER_SUCCESS) {
+            ds_free(&ds);
+            return err;
+        }
+        c = next_char();
+    }
+
+    // Exponent: 'e' or 'E', optional sign, then at least one digit
+    if (c == 'e' || c == 'E') {
+        is_double = true;
+        if (ds_append_char(&ds, 'e') != DS_SUCCESS) {
+            ds_free(&ds);
+            return INTERNAL_ERROR;
+        }
+        c = next_char();
+        if (c == '+' || c == '-') {
+            if (ds_append_char(&ds, (char)c) != DS_SUCCESS) {
+                ds_free(&ds);
+                return INTERNAL_ERROR;
+            }
+        } else {
+            unget_char(c);
+        }
+        err = read_digit_run(&ds);
+        if (err != SCANNER_SUCCESS) {
+            ds_free(&ds);
+            return err;
+        }
+        c = next_char();
+    }
+
+    // Optional Double suffix
+    if (c == 'd' || c == 'D') {
+        is_double = true;
+        c = next_char();
+    }
+
+    // A number must not run directly into an identifier (e.g. "12abc", "1_")
+    if (is_ident_char(c)) {
+        ds_free(&ds);
+        return LEXICAL_ERROR;
+    }
+    unget_char(c);
+
+    errno = 0;
+    if (is_double) {
+        double value = strtod(ds.data, NULL);
+        if (errno == ERANGE) {
+            ds_free(&ds);
+            return LEXICAL_ERROR;
+        }
+        init_token(token, TOKEN_LIT_DOUBLE, line, column);
+        token->value.double_val = value;
+    } else {
+        long long value = strtoll(ds.data, NULL, 10);
+        if (errno == ERANGE) {
+            ds_free(&ds);
+            return LEXICAL_ERROR;
+        }
+        init_token(token, TOKEN_LIT_INT, line, column);
+        token->value.int_val = (int64_t)value;
+    }
+
+    ds_free(&ds);
+    return SCANNER_SUCCESS;
+}
+
 void scanner_init(void)
 {
     scanner_state.indent_stack[0] = 0;
@@ -450,6 +607,10 @@ int get_next_token(Token *token)
 
         if (c == '@') {
             return scan_annotation(token, tok_line, tok_col);
+        }
+
+        if (is_digit(c)) {
+            return scan_number(token, c, tok_line, tok_col);
         }
 
         switch (c) {
