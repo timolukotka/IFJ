@@ -531,6 +531,127 @@ static int scan_number(Token *token, int first, int line, int column)
     return SCANNER_SUCCESS;
 }
 
+/**
+ * @brief Converts a hex digit character to its value.
+ *
+ * @return 0-15 for [0-9a-fA-F], or -1 if @p c is not a hex digit.
+ */
+static int hex_value(int c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+/**
+ * @brief Reads one escape sequence (the backslash is already read) and
+ * appends the resulting character to @p ds.
+ *
+ * Supported: \"  \\  \n  \r  \t  \xHH (exactly two hex digits)
+ *
+ * @return 0 on success, 1 on unknown/invalid escape, 99 on allocation failure.
+ */
+static int read_escape(DynamicString *ds)
+{
+    int c = next_char();
+    char result;
+
+    switch (c) {
+        case '"':  result = '"';  break;
+        case '\\': result = '\\'; break;
+        case 'n':  result = '\n'; break;
+        case 'r':  result = '\r'; break;
+        case 't':  result = '\t'; break;
+        case 'x': {
+            int high = hex_value(next_char());
+            int low = hex_value(next_char());
+            if (high < 0 || low < 0) {
+                return LEXICAL_ERROR;
+            }
+            result = (char)(high * 16 + low);
+            break;
+        }
+        default:
+            return LEXICAL_ERROR;
+    }
+
+    if (ds_append_char(ds, result) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+    return SCANNER_SUCCESS;
+}
+
+/**
+ * @brief Reads the body of a single-line string "..." (opening quote already read).
+ * Escape sequences are processed. A raw newline or EOF before the closing quote is an error.
+ *
+ * @return 0 on success, 1 on lexical error, 99 on allocation failure.
+ */
+static int read_single_line_string(DynamicString *ds)
+{
+    for (;;) {
+        int c = next_char();
+
+        if (c == EOF || c == '\n') {
+            return LEXICAL_ERROR;
+        }
+        if (c == '"') {
+            return SCANNER_SUCCESS;
+        }
+        if (c == '\\') {
+            int err = read_escape(ds);
+            if (err != SCANNER_SUCCESS) {
+                return err;
+            }
+            continue;
+        }
+        if (ds_append_char(ds, (char)c) != DS_SUCCESS) {
+            return INTERNAL_ERROR;
+        }
+    }
+}
+
+/**
+ * @brief Scans a string literal (first '"' already read).
+ *
+ * @return 0 on success, 1 on lexical error, 99 on allocation failure.
+ */
+static int scan_string(Token *token, int line, int column)
+{
+    DynamicString ds;
+    if (ds_init(&ds) != DS_SUCCESS) {
+        return INTERNAL_ERROR;
+    }
+
+    int err;
+    int second = next_char();
+
+    if (second != '"') {
+        // "...  -> single-line string
+        unget_char(second);
+        err = read_single_line_string(&ds);
+    } else {
+        // ""  -> empty string
+        err = SCANNER_SUCCESS;
+    }
+
+    if (err != SCANNER_SUCCESS) {
+        ds_free(&ds);
+        return err;
+    }
+
+    init_token(token, TOKEN_LIT_STRING, line, column);
+    token->value.str_val = ds_take(&ds);
+    return SCANNER_SUCCESS;
+}
+
 void scanner_init(void)
 {
     scanner_state.indent_stack[0] = 0;
@@ -611,6 +732,10 @@ int get_next_token(Token *token)
 
         if (is_digit(c)) {
             return scan_number(token, c, tok_line, tok_col);
+        }
+
+        if (c == '"') {
+            return scan_string(token, tok_line, tok_col);
         }
 
         switch (c) {
