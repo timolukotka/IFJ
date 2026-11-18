@@ -2,7 +2,7 @@
 #define SYMTABLE_H
 
 #include <stdbool.h>
-#include "bst.h"
+#include "bst.c"
 
 /*
  *==========================================================================
@@ -10,21 +10,11 @@
  *==========================================================================
  */
 
-typedef struct elem
-{
-    bst_node_t *tree;
-    struct elem *next;
-} elem_t;
-
-typedef struct stack
-{
-    elem_t *top;
-} stack_t;
-
 // structure for the table of symbols
 typedef struct
 {
-    stack_t *current_levels;   // Stack of the BST tree for local scope (bottom = global scope, top = innermost local scope
+    void *tree_root;        // BST tree for functions of the highest level
+    void *current_levels;   // Stack of the BST tree for local scope
 } sym_table_t;
 
 /*
@@ -35,7 +25,7 @@ typedef struct
 
 
 // Initialises an empty table of symbols and its stack of scopes
-bool init_symtable(sym_table_t *symtable);
+void innit_symtable(sym_table_t *symtable);
 
 //  ========================== SCOPES ==========================
 
