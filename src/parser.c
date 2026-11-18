@@ -20,6 +20,7 @@ typedef  enum {
   TOKEN_ID,
   TOKEN_INT_LIT,
   TOKEN_STRING_LIT,
+  TOKEN_UNIT_LIT,
   TOKEN_LPAREN,
   TOKEN_RPAREN,
   TOKEN_COMMA,
@@ -65,7 +66,7 @@ static int is_type(TokenType type) {
  *Checks if the given token represents a literal value
  */
 static int is_literal(TokenType type) {
-  return (type == TOKEN_INT_LIT || type == TOKEN_STRING_LIT);
+  return (type == TOKEN_INT_LIT || type == TOKEN_STRING_LIT || type == TOKEN_UNIT_LIT);
 }
 
 /*
@@ -79,7 +80,7 @@ static int is_relop(TokenType type) {
  *Checks if the given token can start a statement
  */
 static int is_statement_start(TokenType type) {
-  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF);
+  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF || is_literal(type) || type == TOKEN_LPAREN);
 }
 
 /*
@@ -477,14 +478,13 @@ static int parse_id_statement(void) {
         if (result != 0)
           return result;
       } else if (current_token.type == TOKEN_EOL) {
-        //Simple variable assigment x = y/n
-        if (get_next_token(&current_token) != 0)
-          return 1;
-        return 0;
-      } else {
-        return 2;
+          //Simple variable assigment x = y/n
+          if (get_next_token(&current_token) != 0)
+            return 1;
+
+          return 0;
       }
-    } else {
+
       return 2;
     }
 
@@ -515,6 +515,12 @@ static int parse_id_statement(void) {
       return 1;
 
     return 0;
+  } else if (current_token.type == TOKEN_EOL) {
+    //Standalone identifier expression (implicit return: result\n)
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    return 0;
   }
 
   return 2;
@@ -534,7 +540,31 @@ static int parse_statement(void) {
     return parse_while();
   } else if (current_token.type == TOKEN_KW_IF) {
     return parse_if();
-  }
+  } else if (is_literal(current_token.type)) {
+      //Standalone literal expression (42 or ())
+    int result = check_next_token(TOKEN_EOL);
+    if (result != 0)
+      return result;
+
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    return 0;
+    } else if (current_token.type == TOKEN_LPAREN) {
+      //Standalone Unit literal written as ()
+      int result = check_next_token(TOKEN_RPAREN);
+      if (result != 0)
+        return result;
+
+      result = check_next_token(TOKEN_EOL);
+      if (result != 0)
+        return result;
+
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      return 0;
+    }
   return 2;
 }
 
