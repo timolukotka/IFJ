@@ -777,4 +777,91 @@ codegen_builtins (void)
   gen_pushframe ();
   gen_defvar ("LF", "%type");
   gen_type_var ("LF", "%type", "LF", "%arg0");
+
+  // Check if nil (Unit)
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("nil");
+  gen_jumpifneqs ("$toStr_not_nil");
+  gen_move_string ("GF", "%retval", "()");
+  gen_jump ("$toStr_end");
+
+  // Check if int
+  gen_label ("$toStr_not_nil");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("int");
+  gen_jumpifneqs ("$toStr_not_int");
+  gen_int2str_var ("GF", "%retval", "LF", "%arg0");
+  gen_jump ("$toStr_end");
+
+  // Check if float
+  gen_label ("$toStr_not_int");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("float");
+  gen_jumpifneqs ("$toStr_is_str");
+  gen_float2str_var ("GF", "%retval", "LF", "%arg0");
+  gen_jump ("$toStr_end");
+
+  // Otherwise string
+  gen_label ("$toStr_is_str");
+  gen_move_var ("GF", "%retval", "LF", "%arg0");
+  gen_label ("$toStr_end");
+  gen_popframe ();
+  gen_return ();
+
+  // toInt(value: Double) -> Int (expects TF@%arg0)
+  gen_label ("$toInt");
+  gen_pushframe ();
+  gen_float2int_var ("GF", "%retval", "LF", "%arg0");
+  gen_popframe ();
+  gen_return ();
+
+  // strLength(value: String) -> Int (expects TF@%arg0)
+  gen_label ("$strLength");
+  gen_pushframe ();
+  gen_strlen ("GF", "%retval", "LF", "%arg0");
+  gen_popframe ();
+  gen_return ();
+
+  // chr(code: Int) -> String (expects TF@%arg0)
+  gen_label ("$chr");
+  gen_pushframe ();
+  gen_int2char_var ("GF", "%retval", "LF", "%arg0");
+  gen_popframe ();
+  gen_return ();
+
+  // ord(value: String, index: Int) -> Int (expects TF@%arg0, TF@%arg1)
+  gen_label ("$ord");
+  gen_pushframe ();
+  gen_defvar ("LF", "%len");
+  gen_strlen ("LF", "%len", "LF", "%arg0");
+  // If index < 0 -> return -1
+  gen_pushs_var ("LF", "%arg1");
+  gen_pushs_int (0);
+  gen_lts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$ord_invalid");
+  // If index >= len -> return -1
+  gen_pushs_var ("LF", "%arg1");
+  gen_pushs_var ("LF", "%len");
+  gen_lts ();
+  gen_pushs_bool (false);
+  gen_jumpifeqs ("$ord_invalid");
+  // Valid index
+  gen_stri2int_var ("GF", "%retval", "LF", "%arg0", "LF", "%arg1");
+  gen_jump ("$ord_end");
+  gen_label ("$ord_invalid");
+  gen_move_int ("GF", "%retval", -1);
+  gen_label ("$ord_end");
+  gen_popframe ();
+  gen_return ();
+
+  // substr(value: String, start: Int, end: Int) -> String
+  // Expects TF@%arg0 (value), TF@%arg1 (start), TF@%arg2 (end)
+  gen_label ("$substr");
+  gen_pushframe ();
+  gen_defvar ("LF", "%len");
+  gen_defvar ("LF", "%res");
+  gen_defvar ("LF", "%char");
+  gen_defvar ("LF", "%idx");
+  gen_strlen ("LF", "%len", "LF", "%arg0");
 }
