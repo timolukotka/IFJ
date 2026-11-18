@@ -201,5 +201,6 @@ void gen_dprint_nil (void);
 int codegen_next_label_id (void);
 void codegen_program_start (void);
 
+void codegen_builtins (void);
 
 #endif // IFJ_CODEGEN_H

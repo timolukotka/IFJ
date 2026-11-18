@@ -3,6 +3,7 @@
 
 #include "codegen.h"
 #include <stdio.h>
+#include <stdlib.h>
 
 void
 gen_header (void)
@@ -692,7 +693,7 @@ codegen_next_label_id (void)
   return ++label_counter;
 }
 
-// Generates the mandatory file header, global helper variables, and jumps to main
+// Generates the file header, global helper variables, and jumps to main
 void
 codegen_program_start (void)
 {
@@ -706,4 +707,74 @@ codegen_program_start (void)
 
   // Jump over built-in and user-defined functions straight to @main
   gen_jump ("$$main");
+}
+
+
+// Generates all IFJ26 built-in functions
+void
+codegen_builtins (void)
+{
+  // print(value: Any) -> Unit (expects TF@%arg0)
+  gen_label ("$print");
+  gen_pushframe ();
+  gen_defvar ("LF", "%type");
+  gen_type_var ("LF", "%type", "LF", "%arg0");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("nil");
+  gen_jumpifneqs ("$print_normal");
+  gen_write_string ("()"); // Unit () prints as "()"
+  gen_jump ("$print_end");
+  gen_label ("$print_normal");
+  gen_write_var ("LF", "%arg0");
+  gen_label ("$print_end");
+  gen_move_nil ("GF", "%retval");
+  gen_popframe ();
+  gen_return ();
+
+  // readLine() -> String
+  gen_label ("$readLine");
+  gen_pushframe ();
+  gen_defvar ("LF", "%res");
+  gen_read ("LF", "%res", "string");
+  gen_move_var ("GF", "%retval", "LF", "%res");
+  gen_popframe ();
+  gen_return ();
+
+  // readInt() -> Int
+  gen_label ("$readInt");
+  gen_pushframe ();
+  gen_defvar ("LF", "%res");
+  gen_defvar ("LF", "%type");
+  gen_read ("LF", "%res", "int");
+  gen_type_var ("LF", "%type", "LF", "%res");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("nil");
+  gen_jumpifneqs ("$readInt_ok");
+  gen_move_int ("LF", "%res", 0); // Return 0 on invalid input or EOF
+  gen_label ("$readInt_ok");
+  gen_move_var ("GF", "%retval", "LF", "%res");
+  gen_popframe ();
+  gen_return ();
+
+  // readDouble() -> Double
+  gen_label ("$readDouble");
+  gen_pushframe ();
+  gen_defvar ("LF", "%res");
+  gen_defvar ("LF", "%type");
+  gen_read ("LF", "%res", "float");
+  gen_type_var ("LF", "%type", "LF", "%res");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("nil");
+  gen_jumpifneqs ("$readDouble_ok");
+  gen_move_float ("LF", "%res", 0.0); // Return 0.0 on invalid input or EOF
+  gen_label ("$readDouble_ok");
+  gen_move_var ("GF", "%retval", "LF", "%res");
+  gen_popframe ();
+  gen_return ();
+
+  // toStr(value: Any) -> String (expects TF@%arg0)
+  gen_label ("$toStr");
+  gen_pushframe ();
+  gen_defvar ("LF", "%type");
+  gen_type_var ("LF", "%type", "LF", "%arg0");
 }
