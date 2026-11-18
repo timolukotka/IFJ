@@ -11,6 +11,12 @@ typedef  enum {
   TOKEN_ID,
   TOKEN_LPAREN,
   TOKEN_RPAREN,
+  TOKEN_COLON,
+  TOKEN_ASSIGN,
+  TOKEN_KW_INT,
+  TOKEN_KW_DOUBLE,
+  TOKEN_KW_STRING,
+  TOKEN_KW_UNIT,
   TOKEN_DOT,
   TOKEN_STAR,
   TOKEN_EOL,
@@ -27,6 +33,13 @@ static Token current_token;
 
 //Forward declaration of the scanner function
 int get_next_token(Token *token);
+
+/*
+ *Checks if the given token represents a valid IFJ26 data type
+ */
+static int is_type(TokenType type) {
+  return (type == TOKEN_KW_INT || type == TOKEN_KW_DOUBLE || type == TOKEN_KW_STRING || type == TOKEN_KW_UNIT);
+}
 
 /*
  *Fetches the next token and verifies its type
@@ -79,7 +92,7 @@ int parse_prolog(void) {
 }
 
 /*
- * Parses basic function header def id()
+ *Parses basic function header def id()
  */
 int parse_function(void) {
   int result;
@@ -99,7 +112,26 @@ int parse_function(void) {
   if (result != 0)
     return result;
 
-  //Fetch next token for following parsing steps
+  //Fetch next token to check for optional return type or "="
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  //Optional return type [: Type]
+  if (current_token.type == TOKEN_COLON) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      if (!is_type(current_token.type))
+        return 2;
+
+      if (get_next_token(&current_token) != 0)
+        return 1;
+  }
+  //Mandatory "="
+  if (current_token.type != TOKEN_ASSIGN)
+    return 2;
+
+  //Fetch next token to prepare for parsing function body
   if (get_next_token(&current_token) != 0)
     return 1;
 
