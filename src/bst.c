@@ -112,8 +112,7 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
     {
         bst_node_t *new_node = create_node(key, data);
 
-        if (new_node == NULL) // Memory allocations fails
-        return new_node;
+        if (new_node == NULL) return new_node; // Memory allocations fails
 
         root = new_node; // Newly created node
         return root; // We return to ptr so that it can be added to the tree
