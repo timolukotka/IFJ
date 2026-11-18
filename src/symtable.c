@@ -85,6 +85,19 @@ void symtable_exit_scope(sym_table_t *table)
     pop(table->current_levels);
 }
 
+bool symtable_insert_symbol(sym_table_t *symtable, const char *key, sym_data_t data)
+{
+    if (symtable == NULL) return false;
+    if (symtable->current_levels == NULL) return false;
+    if (symtable->current_levels->top == NULL) return false;
+
+    bst_node_t *updated_tree = insert_node(symtable->current_levels->top->tree, key, data);
+    if (updated_tree == NULL) return false;
+
+    symtable->current_levels->top->tree = updated_tree;
+    return true;
+}
+
 sym_data_t* symtable_search_local(sym_table_t *symtable, const char *key)
 {
     if (symtable == NULL) return NULL;
