@@ -8,8 +8,12 @@
 typedef  enum {
   TOKEN_KW_IMPORT,
   TOKEN_KW_DEF,
+  TOKEN_KW_VAL,
+  TOKEN_KW_VAR,
   TOKEN_AT,
   TOKEN_ID,
+  TOKEN_INT_LIT,
+  TOKEN_STRING_LIT,
   TOKEN_LPAREN,
   TOKEN_RPAREN,
   TOKEN_COMMA,
@@ -41,6 +45,13 @@ int get_next_token(Token *token);
  */
 static int is_type(TokenType type) {
   return (type == TOKEN_KW_INT || type == TOKEN_KW_DOUBLE || type == TOKEN_KW_STRING || type == TOKEN_KW_UNIT);
+}
+
+/*
+ *Checks if the given token represents a literal value
+ */
+static int is_literal(TokenType type) {
+  return (type == TOKEN_INT_LIT || type == TOKEN_STRING_LIT);
 }
 
 /*
@@ -141,7 +152,56 @@ static int parse_params(void) {
   }
 }
 
+/*
+ *Parses variable definition_ (val | var) id [: Type] = (literal | id)
+ */
+static int parse_var_def(void) {
+  int result;
 
+  //Check variable identifier
+  result = check_next_token(TOKEN_ID);
+  if (result != 0)
+    return result;
+
+  //Fetch next token to check for optional type or "="
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  //Optional type [: Type]
+  if (current_token.type == TOKEN_COLON) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      if (!is_type(current_token.type))
+        return 2;
+
+    if (get_next_token(&current_token) != 0)
+      return 1;
+  }
+
+  //Mandatory "="
+  if (current_token.type != TOKEN_ASSIGN)
+    return 2;
+
+  //Fetch initialization value
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  //Value must be a literal or another variable/function identifier
+  if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+    return 2;
+
+  //Statement must end with EOL
+  result = check_next_token(TOKEN_EOL);
+  if (result != 0)
+    return result;
+
+  //Fetch next token for subsequent statements
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  return 0;
+}
 
 /*
  *Parses basic function header def id()
@@ -187,9 +247,27 @@ int parse_function(void) {
   if (current_token.type != TOKEN_ASSIGN)
     return 2;
 
-  //Fetch next token to prepare for parsing function body
+  //Fetch first token of function body
   if (get_next_token(&current_token) != 0)
     return 1;
+
+  //Skip newlines before body statements
+  while (current_token.type == TOKEN_EOL) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+    }
+
+  //Parse variable definitions in function body
+  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR) {
+      result = parse_var_def();
+      if (result != 0)
+        return result;
+
+      while (current_token.type == TOKEN_EOL) {
+        if (get_next_token(&current_token) != 0)
+          return 1;
+      }
+  }
 
   return 0;
 }
