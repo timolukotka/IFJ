@@ -203,4 +203,22 @@ void codegen_program_start (void);
 
 void codegen_builtins (void);
 
+// control flow & function helpers
+void codegen_func_start (const char *func_name, bool is_main);
+void codegen_func_end (bool is_main);
+
+void codegen_if_start (int label_id);
+void codegen_if_else (int label_id);
+void codegen_if_end (int label_id);
+
+void codegen_while_start (int label_id);
+void codegen_while_cond (int label_id);
+void codegen_while_end (int label_id);
+
+// Stack helpers for operations not natively available as stack instructions
+void codegen_concat_stack (void);
+void codegen_les (void);
+void codegen_ges (void);
+void codegen_neqs (void);
+
 #endif // IFJ_CODEGEN_H

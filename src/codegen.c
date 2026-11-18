@@ -4,6 +4,7 @@
 #include "codegen.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 
 void
 gen_header (void)
@@ -735,12 +736,19 @@ codegen_builtins (void)
   gen_label ("$readLine");
   gen_pushframe ();
   gen_defvar ("LF", "%res");
+  gen_defvar ("LF", "%type");
   gen_read ("LF", "%res", "string");
+  gen_type_var ("LF", "%type", "LF", "%res");
+  gen_pushs_var ("LF", "%type");
+  gen_pushs_string ("nil");
+  gen_jumpifneqs ("$readLine_ok");
+  gen_move_string ("LF", "%res", "");
+  gen_label ("$readLine_ok");
   gen_move_var ("GF", "%retval", "LF", "%res");
   gen_popframe ();
   gen_return ();
 
-  // readInt() -> Int
+  // readInt() -> Int (invalid input, EOF or value outside 32-bit range -> 0)
   gen_label ("$readInt");
   gen_pushframe ();
   gen_defvar ("LF", "%res");
@@ -749,8 +757,23 @@ codegen_builtins (void)
   gen_type_var ("LF", "%type", "LF", "%res");
   gen_pushs_var ("LF", "%type");
   gen_pushs_string ("nil");
-  gen_jumpifneqs ("$readInt_ok");
-  gen_move_int ("LF", "%res", 0); // Return 0 on invalid input or EOF
+  gen_jumpifeqs ("$readInt_zero");
+
+  gen_pushs_var ("LF", "%res"); // res > 2147483647 -> 0
+  gen_pushs_int (2147483647);
+  gen_gts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$readInt_zero");
+
+  gen_pushs_var ("LF", "%res"); // res < -2147483648 -> 0
+  gen_pushs_int (-2147483648LL);
+  gen_lts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$readInt_zero");
+
+  gen_jump ("$readInt_ok");
+  gen_label ("$readInt_zero");
+  gen_move_int ("LF", "%res", 0);
   gen_label ("$readInt_ok");
   gen_move_var ("GF", "%retval", "LF", "%res");
   gen_popframe ();
@@ -857,7 +880,7 @@ codegen_builtins (void)
 
   // substr(value: String, start: Int, end: Int) -> String
   // Expects TF@%arg0 (value), TF@%arg1 (start), TF@%arg2 (end)
-  gen_label ("$substr");
+  gen_label ("$subStr");
   gen_pushframe ();
   gen_defvar ("LF", "%len");
   gen_defvar ("LF", "%res");
@@ -865,46 +888,46 @@ codegen_builtins (void)
   gen_defvar ("LF", "%idx");
   gen_strlen ("LF", "%len", "LF", "%arg0");
 
-  // Bounds checks: start < 0 || end < 0 || start > end || start > len || end > len -> exit 40
+  // Bounds checks: start < 0 || end < 0 || start > end || start >= len || end > len -> exit 40
   gen_pushs_var ("LF", "%arg1");
   gen_pushs_int (0);
   gen_lts ();
   gen_pushs_bool (true);
-  gen_jumpifeqs ("$substr_err");
+  gen_jumpifeqs ("$subStr_err");
 
   gen_pushs_var ("LF", "%arg2");
   gen_pushs_int (0);
   gen_lts ();
   gen_pushs_bool (true);
-  gen_jumpifeqs ("$substr_err");
+  gen_jumpifeqs ("$subStr_err");
 
   gen_pushs_var ("LF", "%arg1");
   gen_pushs_var ("LF", "%arg2");
   gen_gts ();
   gen_pushs_bool (true);
-  gen_jumpifeqs ("$substr_err");
+  gen_jumpifeqs ("$subStr_err");
 
   gen_pushs_var ("LF", "%arg1");
   gen_pushs_var ("LF", "%len");
-  gen_gts ();
-  gen_pushs_bool (true);
-  gen_jumpifeqs ("$substr_err");
+  gen_lts ();
+  gen_pushs_bool (false);
+  gen_jumpifeqs ("$subStr_err");
 
   gen_pushs_var ("LF", "%arg2");
   gen_pushs_var ("LF", "%len");
   gen_gts ();
   gen_pushs_bool (true);
-  gen_jumpifeqs ("$substr_err");
+  gen_jumpifeqs ("$subStr_err");
 
   // Build substring in loop from start to end - 1
   gen_move_string ("LF", "%res", "");
   gen_move_var ("LF", "%idx", "LF", "%arg1");
-  gen_label ("$substr_loop");
+  gen_label ("$subStr_loop");
   gen_pushs_var ("LF", "%idx");
   gen_pushs_var ("LF", "%arg2");
   gen_lts ();
   gen_pushs_bool (false);
-  gen_jumpifeqs ("$substr_ok");
+  gen_jumpifeqs ("$subStr_ok");
 
   gen_getchar ("LF", "%char", "LF", "%arg0", "LF", "%idx");
   gen_concat ("LF", "%res", "LF", "%res", "LF", "%char");
@@ -912,13 +935,133 @@ codegen_builtins (void)
   gen_pushs_int (1);
   gen_adds ();
   gen_pops ("LF", "%idx");
-  gen_jump ("$substr_loop");
+  gen_jump ("$subStr_loop");
 
-  gen_label ("$substr_err");
+  gen_label ("$subStr_err");
   gen_exit_int (40);
 
-  gen_label ("$substr_ok");
+  gen_label ("$subStr_ok");
   gen_move_var ("GF", "%retval", "LF", "%res");
   gen_popframe ();
   gen_return ();
+}
+
+// ----------- control flow & function helpers -------------
+
+void
+codegen_func_start (const char *func_name, bool is_main)
+{
+  if (is_main)
+    {
+      gen_label ("$$main");
+      gen_createframe ();
+      gen_pushframe ();
+    }
+  else
+    {
+      char label[256];
+      snprintf (label, sizeof (label), "$u_%s", func_name);
+      gen_label (label);
+      gen_pushframe ();
+    }
+}
+
+void
+codegen_func_end (bool is_main)
+{
+  if (is_main)
+    {
+      gen_popframe ();
+      gen_exit_int (0);
+    }
+  else
+    {
+      gen_popframe ();
+      gen_return ();
+    }
+}
+
+void
+codegen_if_start (int label_id)
+{
+  char label[64];
+  snprintf (label, sizeof (label), "$if_else_%d", label_id);
+  gen_pushs_bool (false);
+  gen_jumpifeqs (label);
+}
+
+void
+codegen_if_else (int label_id)
+{
+  char label_else[64], label_end[64];
+  snprintf (label_else, sizeof (label_else), "$if_else_%d", label_id);
+  snprintf (label_end, sizeof (label_end), "$if_end_%d", label_id);
+  gen_jump (label_end);
+  gen_label (label_else);
+}
+
+void
+codegen_if_end (int label_id)
+{
+  char label_end[64];
+  snprintf (label_end, sizeof (label_end), "$if_end_%d", label_id);
+  gen_label (label_end);
+}
+
+void
+codegen_while_start (int label_id)
+{
+  char label_start[64];
+  snprintf (label_start, sizeof (label_start), "$while_start_%d", label_id);
+  gen_label (label_start);
+}
+
+void
+codegen_while_cond (int label_id)
+{
+  char label_end[64];
+  snprintf (label_end, sizeof (label_end), "$while_end_%d", label_id);
+  gen_pushs_bool (false);
+  gen_jumpifeqs (label_end);
+}
+
+void
+codegen_while_end (int label_id)
+{
+  char label_start[64], label_end[64];
+  snprintf (label_start, sizeof (label_start), "$while_start_%d", label_id);
+  snprintf (label_end, sizeof (label_end), "$while_end_%d", label_id);
+  gen_jump (label_start);
+  gen_label (label_end);
+}
+
+// Stack helpers for operations not natively available as stack instructions
+void
+codegen_concat_stack (void)
+{
+  gen_pops ("GF", "%tmp2");
+  gen_pops ("GF", "%tmp1");
+  gen_concat ("GF", "%tmp1", "GF", "%tmp1", "GF", "%tmp2");
+  gen_pushs_var ("GF", "%tmp1");
+}
+
+void
+codegen_les (void)
+{
+  gen_gts ();
+  gen_nots ();
+}
+
+void
+codegen_ges (void)
+{
+  gen_lts ();
+  gen_nots ();
+}
+
+void
+codegen_neqs (void)
+{
+  gen_eqs ();
+  gen_nots ();
 }
