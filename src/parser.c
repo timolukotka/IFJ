@@ -8,6 +8,7 @@
 typedef  enum {
   TOKEN_KW_IMPORT,
   TOKEN_KW_DEF,
+  TOKEN_AT,
   TOKEN_ID,
   TOKEN_LPAREN,
   TOKEN_RPAREN,
@@ -195,6 +196,7 @@ int parse_function(void) {
 
 int parse(void) {
   int result;
+  int main_count = 0;
 
   if (get_next_token(&current_token) != 0) {
       return 1;
@@ -212,6 +214,35 @@ int parse(void) {
           if (get_next_token(&current_token) != 0) {
             return 1;
           }
+      } else if (current_token.type == TOKEN_AT) {
+          //Semantic error 4: multiple @main definitions
+        if (main_count > 0)
+            return 4;
+        main_count++;
+
+        //Must be followed by "main"
+        result = check_next_token(TOKEN_ID);
+        if (result != 0)
+          return result;
+
+        if (strcmp(current_token.text, "main") != 0)
+          return 2;
+
+        //Fetch next token (can be "def" directly or on the next line)
+        if (get_next_token(&current_token) != 0)
+          return 1;
+
+        while (current_token.type == TOKEN_EOL) {
+            if (get_next_token(&current_token) != 0)
+              return 1;
+          }
+
+        if (current_token.type != TOKEN_KW_DEF)
+          return 2;
+
+        result = parse_function();
+        if (result != 0)
+          return result;
       } else if (current_token.type == TOKEN_KW_DEF) {
           result = parse_function();
         if (result != 0) {
@@ -221,6 +252,10 @@ int parse(void) {
         return 2;
       }
   }
+
+  //Semantic error 3: missing mandatory @main function
+  if (main_count == 0)
+    return 3;
 
   return 0;
 }
