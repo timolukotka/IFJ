@@ -13,6 +13,9 @@ typedef  enum {
   TOKEN_KW_RETURN,
   TOKEN_KW_WHILE,
   TOKEN_KW_DO,
+  TOKEN_KW_IF,
+  TOKEN_KW_THEN,
+  TOKEN_KW_ELSE,
   TOKEN_AT,
   TOKEN_ID,
   TOKEN_INT_LIT,
@@ -76,7 +79,7 @@ static int is_relop(TokenType type) {
  *Checks if the given token can start a statement
  */
 static int is_statement_start(TokenType type) {
-  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE);
+  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF);
 }
 
 /*
@@ -247,6 +250,84 @@ static int parse_while(void) {
     while (current_token.type == TOKEN_EOL) {
         if (get_next_token(&current_token) != 0)
           return 1;
+    }
+  }
+
+  return 0;
+}
+
+/*
+ *Parses if-then-else statement: if condition then \n body1 else \n body2
+ */
+static int parse_if(void)
+{
+  int result;
+
+  //Fetch first token of condition
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  result = parse_condition();
+  if (result != 0)
+    return result;
+
+  //Check "then" keyword
+  if (current_token.type != TOKEN_KW_THEN)
+    return 2;
+
+  //Must end with EOL
+  result = check_next_token(TOKEN_EOL);
+  if (result != 0)
+    return result;
+
+  //Fetch first token of "then" body
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  while (current_token.type == TOKEN_EOL) {
+    if (get_next_token(&current_token) != 0)
+      return 1;
+  }
+
+  //Parse statements in "then" body
+  while (is_statement_start(current_token.type)) {
+    result = parse_statement();
+    if (result != 0)
+      return result;
+
+    while (current_token.type == TOKEN_EOL) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+    }
+  }
+
+  //Check mandatory "else" keyword
+  if (current_token.type != TOKEN_KW_ELSE)
+    return 2;
+
+  //Must end with EOL
+  result = check_next_token(TOKEN_EOL);
+  if (result != 0)
+    return result;
+
+  //Fetch first token of "else" body
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  while (current_token.type == TOKEN_EOL) {
+    if (get_next_token(&current_token) != 0)
+      return 1;
+  }
+
+  //Parse statements in "else" body
+  while (is_statement_start (current_token.type)) {
+    result = parse_statement();
+    if (result != 0)
+      return result;
+
+    while (current_token.type == TOKEN_EOL) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
     }
   }
 
@@ -450,8 +531,10 @@ static int parse_statement(void) {
   } else if (current_token.type == TOKEN_ID) {
     return parse_id_statement();
   } else if (current_token.type == TOKEN_KW_WHILE) {
-      return parse_while();
-    }
+    return parse_while();
+  } else if (current_token.type == TOKEN_KW_IF) {
+    return parse_if();
+  }
   return 2;
 }
 
