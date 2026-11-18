@@ -680,3 +680,30 @@ gen_dprint_nil (void)
 {
   printf ("DPRINT nil@nil\n");
 }
+
+// -------------- high-level code generation helpers --------------
+// Counter for generating unique label names
+static int label_counter = 0;
+
+// Returns a unique integer ID for labels
+int
+codegen_next_label_id (void)
+{
+  return ++label_counter;
+}
+
+// Generates the mandatory file header, global helper variables, and jumps to main
+void
+codegen_program_start (void)
+{
+  gen_header (); // .IFJcode26
+
+  // Global helper variables for intermediate calculations and return values
+  gen_defvar ("GF", "%tmp1");
+  gen_defvar ("GF", "%tmp2");
+  gen_defvar ("GF", "%tmp3");
+  gen_defvar ("GF", "%retval");
+
+  // Jump over built-in and user-defined functions straight to @main
+  gen_jump ("$$main");
+}

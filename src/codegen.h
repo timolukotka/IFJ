@@ -197,4 +197,9 @@ void gen_dprint_string (const char *value);
 void gen_dprint_bool (bool value);
 void gen_dprint_nil (void);
 
+// high-level code generation helpers
+int codegen_next_label_id (void);
+void codegen_program_start (void);
+
+
 #endif // IFJ_CODEGEN_H
