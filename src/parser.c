@@ -7,7 +7,10 @@
 // TODO: Replace with scanner.h
 typedef  enum {
   TOKEN_KW_IMPORT,
+  TOKEN_KW_DEF,
   TOKEN_ID,
+  TOKEN_LPAREN,
+  TOKEN_RPAREN,
   TOKEN_DOT,
   TOKEN_STAR,
   TOKEN_EOL,
@@ -75,6 +78,34 @@ int parse_prolog(void) {
   return 0;
 }
 
+/*
+ * Parses basic function header def id()
+ */
+int parse_function(void) {
+  int result;
+
+  //Check function identifier
+  result = check_next_token(TOKEN_ID);
+  if (result != 0)
+    return result;
+
+  //Check "("
+  result = check_next_token(TOKEN_LPAREN);
+  if (result != 0)
+    return result;
+
+  //Check ")"
+  result = check_next_token(TOKEN_RPAREN);
+  if (result != 0)
+    return result;
+
+  //Fetch next token for following parsing steps
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  return 0;
+}
+
 int parse(void) {
   int result;
 
@@ -90,17 +121,18 @@ int parse(void) {
   //Main parser loop
   while (current_token.type != TOKEN_EOF) {
       if (current_token.type == TOKEN_EOL) {
-        //skip empty lines
-        if (get_next_token(&current_token) != 0) {
-          return 1;
+          //skip empty lines
+          if (get_next_token(&current_token) != 0) {
+            return 1;
+          }
+      } else if (current_token.type == TOKEN_KW_DEF) {
+          result = parse_function();
+        if (result != 0) {
+            return result;
         }
-      }
-
-    //TODO: Parse functions and statements
-
-    else {
+      } else {
         return 2;
-    }
+      }
   }
 
   return 0;
