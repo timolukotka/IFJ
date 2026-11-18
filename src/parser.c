@@ -11,6 +11,8 @@ typedef  enum {
   TOKEN_KW_VAL,
   TOKEN_KW_VAR,
   TOKEN_KW_RETURN,
+  TOKEN_KW_WHILE,
+  TOKEN_KW_DO,
   TOKEN_AT,
   TOKEN_ID,
   TOKEN_INT_LIT,
@@ -20,6 +22,12 @@ typedef  enum {
   TOKEN_COMMA,
   TOKEN_COLON,
   TOKEN_ASSIGN,
+  TOKEN_LT,
+  TOKEN_LE,
+  TOKEN_GT,
+  TOKEN_GE,
+  TOKEN_EQ,
+  TOKEN_NEQ,
   TOKEN_KW_INT,
   TOKEN_KW_DOUBLE,
   TOKEN_KW_STRING,
@@ -41,6 +49,8 @@ static Token current_token;
 //Forward declaration of the scanner function
 int get_next_token(Token *token);
 
+static int parse_statement(void);
+
 /*
  *Checks if the given token represents a valid IFJ26 data type
  */
@@ -53,6 +63,20 @@ static int is_type(TokenType type) {
  */
 static int is_literal(TokenType type) {
   return (type == TOKEN_INT_LIT || type == TOKEN_STRING_LIT);
+}
+
+/*
+ *Checks if the given token represents a relational operator
+ */
+static int is_relop(TokenType type) {
+  return (type == TOKEN_LT || type == TOKEN_LE || type == TOKEN_GT || type == TOKEN_GE || type == TOKEN_EQ || type == TOKEN_NEQ);
+}
+
+/*
+ *Checks if the given token can start a statement
+ */
+static int is_statement_start(TokenType type) {
+  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE);
 }
 
 /*
@@ -151,6 +175,82 @@ static int parse_params(void) {
       return 2;
     }
   }
+}
+
+/*
+ *Parses realtional condition: (literal | id) RELOP (literal | id)
+ */
+static int parse_condition(void) {
+  //Left operand
+  if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+    return 2;
+
+  //Relational operator
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  if (!is_relop(current_token.type))
+    return 2;
+
+  //Right operand
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+    return 2;
+
+  //Fetch token after condition ("do" or "then")
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  return 0;
+}
+
+/*
+ *Parses while loop: while condition do \n body
+ */
+static int parse_while(void) {
+  int result;
+
+  //Fetch first token of condition
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  result = parse_condition();
+  if (result != 0)
+    return result;
+
+  //Check "do" keyword
+  if (current_token.type != TOKEN_KW_DO)
+    return 2;
+
+  //Must end with EOL
+  result = check_next_token(TOKEN_EOL);
+  if (result != 0)
+    return result;
+
+  //Fetch first token of while body
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  while (current_token.type == TOKEN_EOL) {
+    if (get_next_token(&current_token) != 0)
+      return 1;
+  }
+
+  //Parse statements in while body
+  while (is_statement_start (current_token.type)) {
+    result = parse_statement();
+    if (result != 0)
+      return result;
+
+    while (current_token.type == TOKEN_EOL) {
+        if (get_next_token(&current_token) != 0)
+          return 1;
+    }
+  }
+
+  return 0;
 }
 
 /*
@@ -349,7 +449,9 @@ static int parse_statement(void) {
     return parse_return();
   } else if (current_token.type == TOKEN_ID) {
     return parse_id_statement();
-  }
+  } else if (current_token.type == TOKEN_KW_WHILE) {
+      return parse_while();
+    }
   return 2;
 }
 
@@ -408,7 +510,7 @@ int parse_function(void) {
     }
 
   //Parse statements in function body
-  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR || current_token.type == TOKEN_KW_RETURN || current_token.type == TOKEN_ID) {
+  while (is_statement_start(current_token.type)) {
     result = parse_statement();
     if (result != 0)
       return result;
