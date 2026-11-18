@@ -233,6 +233,113 @@ static int parse_return(void) {
 }
 
 /*
+ *Parses argument list for function call: ( [ (literal | id) (, (literal | id))* [,] ] )
+ */
+static int parse_arguments(void) {
+  //Empty arguments list: ()
+  if (current_token.type == TOKEN_RPAREN) {
+    return 0;
+  }
+
+  while (1) {
+    //Arguments must be literal or v variable identifier
+    if (!is_literal (current_token.type) && current_token.type != TOKEN_ID)
+      return 2;
+
+    //Fetch next token after argument
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    if (current_token.type == TOKEN_COMMA) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      //Allow optional trailing comma before ")"
+      if (current_token.type == TOKEN_RPAREN) {
+        return 0;
+      }
+    } else if (current_token.type == TOKEN_RPAREN) {
+      return 0;
+    } else {
+      return 2;
+    }
+  }
+}
+
+/*
+ *Parses statement starting with identifier: assignment or function call
+ */
+static int parse_id_statement(void) {
+  int result;
+
+  //Fetch token after identifier
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  if (current_token.type == TOKEN_ASSIGN) {
+    //Assigment: id = (literal | id [ (args) ])
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    if (is_literal(current_token.type)) {
+      //Simple literal x = 42
+    } else if (current_token.type == TOKEN_ID) {
+      //Variable or function call x = y OR x = readInt()
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      if (current_token.type == TOKEN_LPAREN) {
+        if (get_next_token(&current_token) != 0)
+          return 1;
+
+        result = parse_arguments();
+        if (result != 0)
+          return result;
+      } else if (current_token.type == TOKEN_EOL) {
+        //Simple variable assigment x = y/n
+        if (get_next_token(&current_token) != 0)
+          return 1;
+        return 0;
+      } else {
+        return 2;
+      }
+    } else {
+      return 2;
+    }
+
+    //Statement must end with EOL
+    result = check_next_token(TOKEN_EOL);
+    if (result != 0)
+      return result;
+
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    return 0;
+  } else if (current_token.type == TOKEN_LPAREN) {
+    //Standalone function call id(args)
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    result = parse_arguments();
+    if (result != 0)
+      return result;
+
+    //Statement must end with EOL
+    result = check_next_token(TOKEN_EOL);
+    if (result != 0)
+      return result;
+
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    return 0;
+  }
+
+  return 2;
+}
+
+/*
  *Parses a single statement in function body
  */
 static int parse_statement(void) {
@@ -240,6 +347,8 @@ static int parse_statement(void) {
     return parse_var_def();
   } else if (current_token.type == TOKEN_KW_RETURN) {
     return parse_return();
+  } else if (current_token.type == TOKEN_ID) {
+    return parse_id_statement();
   }
   return 2;
 }
@@ -299,7 +408,7 @@ int parse_function(void) {
     }
 
   //Parse statements in function body
-  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR || current_token.type == TOKEN_KW_RETURN) {
+  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR || current_token.type == TOKEN_KW_RETURN || current_token.type == TOKEN_ID) {
     result = parse_statement();
     if (result != 0)
       return result;
