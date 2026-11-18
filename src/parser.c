@@ -11,6 +11,7 @@ typedef  enum {
   TOKEN_ID,
   TOKEN_LPAREN,
   TOKEN_RPAREN,
+  TOKEN_COMMA,
   TOKEN_COLON,
   TOKEN_ASSIGN,
   TOKEN_KW_INT,
@@ -92,6 +93,56 @@ int parse_prolog(void) {
 }
 
 /*
+ *Parses formal parameters: ( [id : Type (, id : Type)* [,] ] )
+ */
+static int parse_params(void) {
+  int result;
+
+  //Empty parameter list: ()
+  if (current_token.type == TOKEN_RPAREN) {
+    return 0;
+  }
+
+  while (1) {
+    //Check parameter identifier
+    if (current_token.type != TOKEN_ID)
+      return 2;
+
+    //Check ";"
+    result = check_next_token(TOKEN_COLON);
+    if (result != 0)
+      return result;
+
+    //Check parameter type
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    if (!is_type(current_token.type))
+      return 2;
+
+    //Fetch next token after type
+    if (get_next_token(&current_token) != 0)
+      return 1;
+
+    if (current_token.type == TOKEN_COMMA) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+
+      //Allow optional trailing comma before ")"
+      if (current_token.type == TOKEN_RPAREN) {
+        return 0;
+      }
+    } else if (current_token.type == TOKEN_RPAREN) {
+      return 0;
+    } else {
+      return 2;
+    }
+  }
+}
+
+
+
+/*
  *Parses basic function header def id()
  */
 int parse_function(void) {
@@ -107,8 +158,12 @@ int parse_function(void) {
   if (result != 0)
     return result;
 
-  //Check ")"
-  result = check_next_token(TOKEN_RPAREN);
+  //Fetch first token inside parentheses
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  //Parse parameters
+  result = parse_params();
   if (result != 0)
     return result;
 
