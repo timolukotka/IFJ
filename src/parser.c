@@ -10,6 +10,7 @@ typedef  enum {
   TOKEN_KW_DEF,
   TOKEN_KW_VAL,
   TOKEN_KW_VAR,
+  TOKEN_KW_RETURN,
   TOKEN_AT,
   TOKEN_ID,
   TOKEN_INT_LIT,
@@ -204,6 +205,46 @@ static int parse_var_def(void) {
 }
 
 /*
+ *Parses return statement: return [literal | id]
+ */
+static int parse_return(void) {
+  int result;
+
+  //Fetch token after "return"
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  //If there is an expression/value
+  if (current_token.type != TOKEN_EOL) {
+    if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+      return 2;
+
+    //Statement must end with EOL
+    result = check_next_token(TOKEN_EOL);
+    if (result != 0)
+      return result;
+  }
+
+  //Fetch next token for following statements
+  if (get_next_token(&current_token) != 0)
+    return 1;
+
+  return 0;
+}
+
+/*
+ *Parses a single statement in function body
+ */
+static int parse_statement(void) {
+  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR) {
+    return parse_var_def();
+  } else if (current_token.type == TOKEN_KW_RETURN) {
+    return parse_return();
+  }
+  return 2;
+}
+
+/*
  *Parses basic function header def id()
  */
 int parse_function(void) {
@@ -257,16 +298,16 @@ int parse_function(void) {
         return 1;
     }
 
-  //Parse variable definitions in function body
-  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR) {
-      result = parse_var_def();
-      if (result != 0)
-        return result;
+  //Parse statements in function body
+  while (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR || current_token.type == TOKEN_KW_RETURN) {
+    result = parse_statement();
+    if (result != 0)
+      return result;
 
-      while (current_token.type == TOKEN_EOL) {
-        if (get_next_token(&current_token) != 0)
-          return 1;
-      }
+    while (current_token.type == TOKEN_EOL) {
+      if (get_next_token(&current_token) != 0)
+        return 1;
+    }
   }
 
   return 0;
