@@ -864,4 +864,61 @@ codegen_builtins (void)
   gen_defvar ("LF", "%char");
   gen_defvar ("LF", "%idx");
   gen_strlen ("LF", "%len", "LF", "%arg0");
+
+  // Bounds checks: start < 0 || end < 0 || start > end || start > len || end > len -> exit 40
+  gen_pushs_var ("LF", "%arg1");
+  gen_pushs_int (0);
+  gen_lts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$substr_err");
+
+  gen_pushs_var ("LF", "%arg2");
+  gen_pushs_int (0);
+  gen_lts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$substr_err");
+
+  gen_pushs_var ("LF", "%arg1");
+  gen_pushs_var ("LF", "%arg2");
+  gen_gts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$substr_err");
+
+  gen_pushs_var ("LF", "%arg1");
+  gen_pushs_var ("LF", "%len");
+  gen_gts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$substr_err");
+
+  gen_pushs_var ("LF", "%arg2");
+  gen_pushs_var ("LF", "%len");
+  gen_gts ();
+  gen_pushs_bool (true);
+  gen_jumpifeqs ("$substr_err");
+
+  // Build substring in loop from start to end - 1
+  gen_move_string ("LF", "%res", "");
+  gen_move_var ("LF", "%idx", "LF", "%arg1");
+  gen_label ("$substr_loop");
+  gen_pushs_var ("LF", "%idx");
+  gen_pushs_var ("LF", "%arg2");
+  gen_lts ();
+  gen_pushs_bool (false);
+  gen_jumpifeqs ("$substr_ok");
+
+  gen_getchar ("LF", "%char", "LF", "%arg0", "LF", "%idx");
+  gen_concat ("LF", "%res", "LF", "%res", "LF", "%char");
+  gen_pushs_var ("LF", "%idx");
+  gen_pushs_int (1);
+  gen_adds ();
+  gen_pops ("LF", "%idx");
+  gen_jump ("$substr_loop");
+
+  gen_label ("$substr_err");
+  gen_exit_int (40);
+
+  gen_label ("$substr_ok");
+  gen_move_var ("GF", "%retval", "LF", "%res");
+  gen_popframe ();
+  gen_return ();
 }
