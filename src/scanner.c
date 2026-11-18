@@ -619,7 +619,61 @@ static int read_single_line_string(DynamicString *ds)
 }
 
 /**
+ * @brief Reads the body of a multiline string """...""" (opening quotes already read).
+ * Content is raw: newlines are kept and escape sequences are NOT processed.
+ *
+ * The string ends at the LAST three quotes of a run of 3 or more quotes,
+ * so """a""""" gives the value: a""
+ *
+ * @return 0 on success, 1 if EOF is reached before closing, 99 on allocation failure.
+ */
+static int read_multiline_string(DynamicString *ds)
+{
+    int c = next_char();
+
+    for (;;) {
+        if (c == EOF) {
+            return LEXICAL_ERROR;
+        }
+
+        if (c == '"') {
+            // Count how many quotes are in a row
+            int quotes = 0;
+            while (c == '"') {
+                quotes++;
+                c = next_char();
+            }
+
+            // Fewer than 3 quotes are part of the content;
+            // with 3 or more, the last 3 close the string
+            int content_quotes = (quotes >= 3) ? quotes - 3 : quotes;
+            for (int i = 0; i < content_quotes; i++) {
+                if (ds_append_char(ds, '"') != DS_SUCCESS) {
+                    return INTERNAL_ERROR;
+                }
+            }
+
+            if (quotes >= 3) {
+                unget_char(c);
+                return SCANNER_SUCCESS;
+            }
+            continue; // c already holds the next character to process
+        }
+
+        if (ds_append_char(ds, (char)c) != DS_SUCCESS) {
+            return INTERNAL_ERROR;
+        }
+        c = next_char();
+    }
+}
+
+/**
  * @brief Scans a string literal (first '"' already read).
+ *
+ * Decides between three cases by looking at the next characters:
+ *   ""      -> empty string
+ *   """...  -> multiline raw string
+ *   "...    -> single-line string with escape sequences
  *
  * @return 0 on success, 1 on lexical error, 99 on allocation failure.
  */
@@ -638,8 +692,15 @@ static int scan_string(Token *token, int line, int column)
         unget_char(second);
         err = read_single_line_string(&ds);
     } else {
-        // ""  -> empty string
-        err = SCANNER_SUCCESS;
+        int third = next_char();
+        if (third == '"') {
+            // """...  -> multiline string
+            err = read_multiline_string(&ds);
+        } else {
+            // ""  -> empty string
+            unget_char(third);
+            err = SCANNER_SUCCESS;
+        }
     }
 
     if (err != SCANNER_SUCCESS) {
