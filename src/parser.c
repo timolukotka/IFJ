@@ -87,10 +87,21 @@ int parse(void) {
       return result;
     }
 
-  // TODO: implement parsing of functions and statements
-  if (current_token.type != TOKEN_EOF) {
-      return 2;
+  //Main parser loop
+  while (current_token.type != TOKEN_EOF) {
+      if (current_token.type == TOKEN_EOL) {
+        //skip empty lines
+        if (get_next_token(&current_token) != 0) {
+          return 1;
+        }
+      }
+
+    //TODO: Parse functions and statements
+
+    else {
+        return 2;
     }
+  }
 
   return 0;
 }
