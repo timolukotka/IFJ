@@ -81,6 +81,8 @@ static bst_node_t *balance_tree(bst_node_t *root)
 
 bst_node_t *create_node(bst_key_t key, sym_data_t data)
 {
+    if (key == NULL) return NULL;
+
     bst_node_t *new_node = (bst_node_t *)malloc(sizeof(bst_node_t));
     if (new_node == NULL) return NULL;
 
@@ -104,6 +106,8 @@ bst_node_t *create_node(bst_key_t key, sym_data_t data)
 
 bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
 {
+    if (key == NULL) return NULL;
+
     if (root == NULL)
     {
         bst_node_t *new_node = create_node(key, data);
@@ -156,6 +160,8 @@ bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data)
 
 bst_node_t *search_tree(bst_node_t *root, bst_key_t key)
 {
+    if (key == NULL) return NULL;
+
     if (root == NULL) return NULL;
     if (root->key == key)
         return root;
@@ -180,7 +186,7 @@ void bst_delete_tree(bst_node_t *root)
     if (root->left != NULL) bst_delete_tree(root->left);
     if (root->right != NULL) bst_delete_tree(root->right);
 
-    free(root->key);
+    free((void *)root->key);
     free(root);
 }
 

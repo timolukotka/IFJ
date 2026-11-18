@@ -24,8 +24,7 @@ typedef struct stack
 // structure for the table of symbols
 typedef struct
 {
-    bst_node_t *tree_root;        // BST tree for functions of the highest level
-    stack_t *current_levels;   // Stack of the BST tree for local scope
+    stack_t *current_levels;   // Stack of the BST tree for local scope (bottom = global scope, top = innermost local scope
 } sym_table_t;
 
 /*
@@ -36,7 +35,7 @@ typedef struct
 
 
 // Initialises an empty table of symbols and its stack of scopes
-bool innit_symtable(sym_table_t *symtable);
+bool init_symtable(sym_table_t *symtable);
 
 //  ========================== SCOPES ==========================
 
