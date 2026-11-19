@@ -19,3 +19,9 @@ compiler
 
 # Debugging files on Mac
 *.dSYM/
+
+!tests/expected_out/*.out
+
+# test runner artifacts
+ic26int
+tests/temp_out.ifjcode26
