@@ -1,3 +1,11 @@
+/**
+* @file symtable.h
+ * @brief Handler of the table of symbols
+ * Project: IFJ26 Compiler
+ * @author <Timotej Vojtas> <xvojtat00>
+ */
+
+
 #ifndef SYMTABLE_H
 #define SYMTABLE_H
 
@@ -34,38 +42,78 @@ typedef struct
  */
 
 
-// Initialises an empty table of symbols and its stack of scopes
+/**
+ * @brief Initialises an empty table of symbols and its stack of scopes.
+ *
+ * @param symtable Pointer to the symbol table.
+ * @return true on success, false if memory allocation fails.
+ */
 bool init_symtable(sym_table_t *symtable);
 
 //  ========================== SCOPES ==========================
 
-// Creates a new level of scope
-// e.g. entering the body of an if block
-// Returns false if the memory allocation fails
+
+/**
+ * @brief Creates a new level of scope (e.g. entering the body of an if block).
+ *
+ * @param symtable Pointer to the symbol table.
+ * @return true on success, false if the memory allocation fails.
+ */
 bool symtable_enter_scope(sym_table_t *symtable);
 
-// Leaves the current level of scope
+
+/**
+ * @brief Leaves the current level of scope.
+ *
+ * @param symtable Pointer to the symbol table.
+ */
 void symtable_exit_scope(sym_table_t *symtable);
 
 // ===================== WORK WITH SYMBOLS =====================
 
-// Inserts a new symbol to the current level of scope
-// Insert(T, K, Data) ... table, name, data
-// Returns false if the memory allocation of a node fails
+
+/**
+ * @brief Inserts a new symbol to the current level of scope.
+ *
+ * Insert(T, K, Data) ... table, name, data.
+ *
+ * @param symtable Pointer to the symbol table.
+ * @param key Name/key of the symbol.
+ * @param data Data of the symbol.
+ * @return true on success, false if the memory allocation of a node fails.
+ */
 bool symtable_insert_symbol(sym_table_t *symtable, const char *key, sym_data_t data);
 
-// Looks for a key in all the active levels of scope, from the local all the way to the global
-// Combines searching for a key and returning a pointer to the data from it
-// Returns NULL if the symbol is not found
+
+/**
+ * @brief Looks for a key in all the active levels of scope, from the local all the way to the global.
+ *
+ * Combines searching for a key and returning a pointer to the data from it.
+ *
+ * @param symtable Pointer to the symbol table.
+ * @param key Key to search for.
+ * @return Pointer to the symbol data, or NULL if the symbol is not found.
+ */
 sym_data_t* symtable_search(sym_table_t *symtable, const char *key);
 
-// Looks for a key in the current block
-// for redefinition attempts checking and shadowing
+
+/**
+ * @brief Looks for a key in the current block (for redefinition attempts checking and shadowing).
+ *
+ * @param symtable Pointer to the symbol table.
+ * @param key Key to search for.
+ * @return Pointer to the symbol data, or NULL if not found in the current scope.
+ */
 sym_data_t* symtable_search_local(sym_table_t *symtable, const char *key);
 
 // ====================== MEMORY CLEANING ======================
 
-// Deletes the whole table of symbols, frees all its trees and stacks
+
+/**
+ * @brief Deletes the whole table of symbols, frees all its trees and stacks.
+ *
+ * @param symtable Pointer to the symbol table.
+ */
 void symtable_delete_table(sym_table_t *symtable);
 
 #endif
