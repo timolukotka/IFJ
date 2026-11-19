@@ -28,6 +28,7 @@ typedef enum {
     TOKEN_KW_THEN,          // then
     TOKEN_KW_ELSE,          // else
     TOKEN_KW_WHILE,         // while
+    TOKEN_KW_DO,            // do
     TOKEN_KW_VAL,           // val
     TOKEN_KW_VAR,           // var
     TOKEN_KW_RETURN,        // return
@@ -65,7 +66,8 @@ typedef enum {
     TOKEN_RPAREN,           // )
     TOKEN_COLON,            // :
     TOKEN_COMMA,            // ,
-    TOKEN_DOT               // .
+    TOKEN_DOT,              // .
+    TOKEN_SEMICOLON         // ;
 } TokenType;
 
 /**
