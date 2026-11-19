@@ -120,7 +120,10 @@ static void test_comments(void)
 {
     setup_scanner_input(
         "+ // line comment before newline\n"
-        "/* simple block comment */ - /* outer /* nested */ comment */ *"
+        "/* simple block comment */ - /* outer /* nested */ comment */ *\n"
+        "+ /* multiline\n"
+        "comment */\n"
+        "-"
     );
 
     TokenType expected[] = {
@@ -128,6 +131,10 @@ static void test_comments(void)
         TOKEN_NEWLINE,
         TOKEN_MINUS,
         TOKEN_MUL,
+        TOKEN_NEWLINE,
+        TOKEN_PLUS,
+        TOKEN_NEWLINE,
+        TOKEN_MINUS,
         TOKEN_EOF
     };
 
@@ -139,6 +146,37 @@ static void test_comments(void)
         assert(tok.type == expected[i]);
         token_free(&tok);
     }
+
+    // Multiline block comment followed by another token on the same line -> lexical error (1)
+    setup_scanner_input("+ /* line 1\nline 2 */ -");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 1);
+
+    // Multiline block comment at start of line followed by token on closing line -> lexical error (1)
+    setup_scanner_input("/* line 1\nline 2 */ -");
+    assert(get_next_token(&tok) == 1);
+
+    // Inline block comment acts as a separator between identifiers
+    setup_scanner_input("a/*c*/b");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_IDENTIFIER);
+    assert(strcmp(tok.value.str_val, "a") == 0);
+    token_free(&tok);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_IDENTIFIER);
+    assert(strcmp(tok.value.str_val, "b") == 0);
+    token_free(&tok);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
+    // Multiline block comment on its own line with trailing spaces is ignored like a blank line
+    setup_scanner_input("/* line 1\nline 2 */   \n-");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
+    // Mid-line multiline block comment followed by trailing spaces before newline emits NEWLINE
+    setup_scanner_input("+ /* line 1\nline 2 */   \n-");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
 
     printf("[PASS] test_comments\n");
 }
@@ -249,12 +287,20 @@ static void test_identifiers_and_keywords(void)
     setup_scanner_input("@foo");
     assert(get_next_token(&tok) == 1);
 
+    // Whitespace between '@' and 'main' is a lexical error (1)
+    setup_scanner_input("@ main");
+    assert(get_next_token(&tok) == 1);
+
+    // '@main_extra' is not '@main' -> lexical error (1)
+    setup_scanner_input("@main_extra");
+    assert(get_next_token(&tok) == 1);
+
     printf("[PASS] test_identifiers_and_keywords\n");
 }
 
 static void test_numbers(void)
 {
-    setup_scanner_input("0 42 1_000_000 0.5 3.14_15 1.5e-3 2E+2 2d 3.25D");
+    setup_scanner_input("0 42 1_000_000 0.5 .5 .5_0 .25e-2 .5d 3.14_15 1.5e-3 2E+2 2d 3.25D");
 
     Token tok;
 
@@ -265,6 +311,14 @@ static void test_numbers(void)
     // 1_000_000
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_INT && tok.value.int_val == 1000000);
     // 0.5
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 0.5) < 1e-9);
+    // .5
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 0.5) < 1e-9);
+    // .5_0
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 0.5) < 1e-9);
+    // .25e-2
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 0.0025) < 1e-9);
+    // .5d
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 0.5) < 1e-9);
     // 3.14_15
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 3.1415) < 1e-9);
@@ -285,13 +339,18 @@ static void test_numbers(void)
         "0_0",      // leading zero with underscore
         "100_",     // trailing underscore
         "1__0",     // consecutive underscores
+        "1.",       // dot with no fractional digits
         "1_.0",     // underscore before dot
         "1._0",     // underscore after dot
         "1.5_",     // trailing underscore in fraction
         "1e_5",     // underscore right after exponent
         "1e+_5",    // underscore right after exponent sign
         "1e5_",     // trailing underscore in exponent
-        "1.5e"      // missing exponent digits
+        "1.5e",     // missing exponent digits
+        "42L",      // unsupported integer suffix
+        "1.5f",     // unsupported float suffix
+        "1.5F",     // unsupported float suffix
+        "12abc"     // number running directly into identifier
     };
 
     size_t bad_count = sizeof(bad_numbers) / sizeof(bad_numbers[0]);
@@ -308,7 +367,7 @@ static void test_strings(void)
     setup_scanner_input(
         "\"\" "
         "\"hello world\" "
-        "\"a\\nb\\tc\\\\d\\\"e\\r\\x41\\x2a\" "
+        "\"a\\nb\\tc\\\\d\\\"e\\r\" "
         "\"\"\"line 1\nline \"2\" and \"\"quotes\"\"\"\"\""
     );
 
@@ -326,7 +385,7 @@ static void test_strings(void)
 
     // Escape sequences
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_STRING);
-    assert(strcmp(tok.value.str_val, "a\nb\tc\\d\"e\rA*") == 0);
+    assert(strcmp(tok.value.str_val, "a\nb\tc\\d\"e\r") == 0);
     token_free(&tok);
 
     // Multiline """..."""
@@ -336,12 +395,20 @@ static void test_strings(void)
 
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
 
+    // Raw multiline string preserves backslashes literally without processing escapes
+    setup_scanner_input("\"\"\"a\\nb\\\\c\"\"\"");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_STRING);
+    assert(strcmp(tok.value.str_val, "a\\nb\\\\c") == 0);
+    token_free(&tok);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
     // Invalid string literals -> all must return lexical error (1)
     const char *bad_strings[] = {
         "\"unclosed",
         "\"unescaped\nnewline\"",
         "\"\\q\"",
-        "\"\\x4G\"",
+        "\"\\0\"",
+        "\"\\x41\"",
         "\"\"\"unclosed multiline"
     };
 
@@ -369,6 +436,79 @@ static void test_lexical_errors(void)
     printf("[PASS] test_lexical_errors\n");
 }
 
+static void test_full_program(void)
+{
+    setup_scanner_input(
+        "import ifj26.*\n"
+        "\n"
+        "def f(n: Int): Int =\n"
+        "  var r = 1; var i = n\n"
+        "  while i > 1 do\n"
+        "    r = r * i\n"
+        "    i = i - 1\n"
+        "  return r\n"
+        "\n"
+        "@main def run(): Unit =\n"
+        "  if 1 < 2 then\n"
+        "    print(f(5))\n"
+        "  else\n"
+        "    ()\n"
+    );
+
+    TokenType expected[] = {
+        // import ifj26.*
+        TOKEN_KW_IMPORT, TOKEN_IDENTIFIER, TOKEN_DOT, TOKEN_MUL, TOKEN_NEWLINE,
+        // def f(n: Int): Int =
+        TOKEN_KW_DEF, TOKEN_IDENTIFIER, TOKEN_LPAREN, TOKEN_IDENTIFIER,
+        TOKEN_COLON, TOKEN_TYPE_INT, TOKEN_RPAREN, TOKEN_COLON, TOKEN_TYPE_INT,
+        TOKEN_ASSIGN, TOKEN_NEWLINE,
+        //   var r = 1; var i = n
+        TOKEN_INDENT,
+        TOKEN_KW_VAR, TOKEN_IDENTIFIER, TOKEN_ASSIGN, TOKEN_LIT_INT, TOKEN_SEMICOLON,
+        TOKEN_KW_VAR, TOKEN_IDENTIFIER, TOKEN_ASSIGN, TOKEN_IDENTIFIER, TOKEN_NEWLINE,
+        //   while i > 1 do
+        TOKEN_KW_WHILE, TOKEN_IDENTIFIER, TOKEN_GT, TOKEN_LIT_INT, TOKEN_KW_DO, TOKEN_NEWLINE,
+        //     r = r * i
+        TOKEN_INDENT,
+        TOKEN_IDENTIFIER, TOKEN_ASSIGN, TOKEN_IDENTIFIER, TOKEN_MUL, TOKEN_IDENTIFIER, TOKEN_NEWLINE,
+        //     i = i - 1
+        TOKEN_IDENTIFIER, TOKEN_ASSIGN, TOKEN_IDENTIFIER, TOKEN_MINUS, TOKEN_LIT_INT, TOKEN_NEWLINE,
+        //   return r
+        TOKEN_DEDENT,
+        TOKEN_KW_RETURN, TOKEN_IDENTIFIER, TOKEN_NEWLINE,
+        // @main def run(): Unit =
+        TOKEN_DEDENT,
+        TOKEN_MAIN_ANNOTATION, TOKEN_KW_DEF, TOKEN_IDENTIFIER,
+        TOKEN_LPAREN, TOKEN_RPAREN, TOKEN_COLON, TOKEN_TYPE_UNIT, TOKEN_ASSIGN, TOKEN_NEWLINE,
+        //   if 1 < 2 then
+        TOKEN_INDENT,
+        TOKEN_KW_IF, TOKEN_LIT_INT, TOKEN_LT, TOKEN_LIT_INT, TOKEN_KW_THEN, TOKEN_NEWLINE,
+        //     print(f(5))
+        TOKEN_INDENT,
+        TOKEN_IDENTIFIER, TOKEN_LPAREN, TOKEN_IDENTIFIER, TOKEN_LPAREN,
+        TOKEN_LIT_INT, TOKEN_RPAREN, TOKEN_RPAREN, TOKEN_NEWLINE,
+        //   else
+        TOKEN_DEDENT,
+        TOKEN_KW_ELSE, TOKEN_NEWLINE,
+        //     ()
+        TOKEN_INDENT,
+        TOKEN_LPAREN, TOKEN_RPAREN, TOKEN_NEWLINE,
+        // EOF dedent flush
+        TOKEN_DEDENT, TOKEN_DEDENT, TOKEN_EOF
+    };
+
+    Token tok;
+    size_t count = sizeof(expected) / sizeof(expected[0]);
+    for (size_t i = 0; i < count; i++) {
+        int rc = get_next_token(&tok);
+        assert(rc == 0);
+        assert(tok.type == expected[i]);
+        token_free(&tok);
+    }
+
+    printf("[PASS] test_full_program\n");
+}
+
 int main(void)
 {
     test_dynamic_string();
@@ -380,6 +520,7 @@ int main(void)
     test_identifiers_and_keywords();
     test_numbers();
     test_strings();
+    test_full_program();
 
     remove(TEST_TMP_FILE);
     printf("All scanner tests passed!\n");
