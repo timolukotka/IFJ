@@ -2,6 +2,8 @@
 
 #include "semantics.h"
 #include "symtable.h"
+#include <stdio.h>
+#include <string.h>
 
 //Symbol table instance managed by semantic analyzer
 static sym_table_t symtable;
@@ -132,6 +134,83 @@ int sem_check_var_use(const char *name) {
   if (sym == NULL) {
     return ERR_SEM_UNDEF; //Error 3: undefined variable
     }
+
+  return ERR_OK;
+}
+
+#define MAX_PARAMS 64
+
+typedef struct {
+  char name[128];
+  TokenType type;
+} param_info_t;
+
+static param_info_t pending_params[MAX_PARAMS];
+static int pending_param_count = 0;
+
+void sem_clear_params(void) {
+  pending_param_count = 0;
+}
+
+int sem_add_param(const char *name, TokenType type) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  //Check duplicate parameter names: Error 4
+  for (int i = 0; i < pending_param_count; i++) {
+    if (strcmp(pending_params[i].name, name) == 0) {
+      return ERR_SEM_REDEF;
+    }
+  }
+
+  if (pending_param_count >= MAX_PARAMS) {
+    return ERR_INTERNAL;
+  }
+
+  strncpy(pending_params[pending_param_count].name, name, sizeof(pending_params[0].name) - 1);
+  pending_params[pending_param_count].name[sizeof(pending_params[0].name) - 1] = '\0';
+  pending_params[pending_param_count].type = type;
+  pending_param_count++;
+
+  return ERR_OK;
+}
+
+int sem_push_params_to_scope(void) {
+  for (int i = 0; i < pending_param_count; i++) {
+    sym_data_t data;
+    data.kind = SYMBOL_VAL; //Formal parameters are immutable
+    data.data_type = token_type_to_sym_type(pending_params[i].type);
+    data.initialized = true;
+    data.param_cnt = 0;
+
+    if (!symtable_insert_symbol (&symtable, pending_params[i].name, data)) {
+      return ERR_INTERNAL;
+    }
+  }
+  pending_param_count = 0;
+  return ERR_OK;
+}
+
+int sem_define_func(const char *name, int param_count, TokenType ret_type) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  //Semantic error 4: redefinition of function
+  if (symtable_search_local(&symtable, name) != NULL) {
+    return ERR_SEM_REDEF;
+  }
+
+  sym_data_t data;
+  data.kind = SYMBOL_FUNC;
+  data.data_type = token_type_to_sym_type(ret_type);
+  data.initialized = true;
+  data.param_cnt = param_count;
+
+  if (!symtable_insert_symbol (&symtable, name, data)) {
+    return ERR_INTERNAL;
+  }
 
   return ERR_OK;
 }

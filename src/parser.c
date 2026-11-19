@@ -112,6 +112,7 @@ int parse_prolog(void) {
 static int parse_params(int *param_count) {
   int result;
   *param_count = 0;
+  sem_clear_params();
 
   //Empty parameter list: ()
   if (current_token.type == TOKEN_RPAREN) {
@@ -122,6 +123,10 @@ static int parse_params(int *param_count) {
     //Check parameter identifier
     if (current_token.type != TOKEN_IDENTIFIER)
       return 2;
+
+    char param_name[128];
+    strncpy(param_name, current_token.value.str_val, sizeof(param_name) - 1);
+    param_name[sizeof(param_name) - 1] = '\0';
 
     //Check ";"
     result = check_next_token(TOKEN_COLON);
@@ -134,6 +139,11 @@ static int parse_params(int *param_count) {
 
     if (!is_type(current_token.type))
       return 2;
+
+    TokenType param_type = current_token.type;
+    result = sem_add_param(param_name, param_type);
+    if (result != 0)
+      return result;
 
     (*param_count)++;
 
@@ -196,6 +206,9 @@ static int parse_block(void) {
       //Indented multi_line block
       if (sem_enter_scope() != 0)
         return ERR_INTERNAL;
+
+    if (sem_push_params_to_scope() != 0)
+      return ERR_INTERNAL;
 
       if (next_token () != 0)
         return 1;
@@ -679,49 +692,79 @@ static int parse_function(bool is_main) {
   int result;
   int param_count = 0;
   TokenType return_type = TOKEN_NONE;
+  char *func_name = NULL;
 
   //Check function identifier
   result = check_next_token(TOKEN_IDENTIFIER);
     if (result != 0)
       return result;
 
+  func_name = strdup(current_token.value.str_val);
+  if (func_name == NULL)
+    return ERR_INTERNAL;
+
   //Check "("
   result = check_next_token(TOKEN_LPAREN);
-  if (result != 0)
+  if (result != 0) {
+    free(func_name);
     return result;
+  }
 
   //Fetch first token inside parentheses
-  if (get_next_token(&current_token) != 0)
+  if (get_next_token(&current_token) != 0) {
+    free(func_name);
     return 1;
-
+  }
   //Parse parameters
   result = parse_params(&param_count);
-  if (result != 0)
+  if (result != 0) {
+    free(func_name);
     return result;
+  }
 
   //Fetch next token to check for optional return type or "="
-  if (get_next_token(&current_token) != 0)
+  if (get_next_token(&current_token) != 0) {
+    free(func_name);
     return 1;
+  }
 
   //Optional return type [: Type]
   if (current_token.type == TOKEN_COLON) {
-      if (get_next_token(&current_token) != 0)
+      if (get_next_token(&current_token) != 0) {
+        free(func_name);
         return 1;
+      }
 
-      if (!is_type(current_token.type))
+      if (!is_type(current_token.type)) {
+        free(func_name);
         return 2;
+      }
 
       return_type = current_token.type;
 
-      if (get_next_token(&current_token) != 0)
+      if (get_next_token(&current_token) != 0) {
+        free(func_name);
         return 1;
+      }
   }
 
   //Semantic validation for @main function
   if (is_main) {
     result = sem_check_main(param_count, return_type);
+    if (result != 0) {
+      free(func_name);
+      return result;
+    }
+  }
+
+  //Register function in global scope (unless it is @main, which was already counted)
+  if (!is_main) {
+    result = sem_define_func(func_name, param_count, return_type);
+    free(func_name);
     if (result != 0)
       return result;
+  } else {
+    free(func_name);
   }
 
   //Mandatory "="

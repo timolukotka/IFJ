@@ -67,5 +67,17 @@ int sem_check_assignment(const char *name);
  */
 int sem_check_var_use(const char *name);
 
+/*
+ *Defines a function in the global:
+ * - Returns ERR_SEM_REDEF (4) if function already exists
+ */
+int sem_define_func(const char *name, int param_count, TokenType ret_type);
+
+/*
+ *Manages formal parameters of a function:
+ */
+void sem_clear_params(void);
+int sem_add_param(const char *name, TokenType type);
+int sem_push_params_to_scope(void);
 
 #endif // IFJ_SEMANTICS_H
