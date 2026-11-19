@@ -1,4 +1,4 @@
-/* Project IFJ26, Author: Matúš Heldi (xheldim00) */
+/* Project IFJ26, Author: Matus Heldi (xheldim00) */
 
 #include <stdio.h>
 #include  <stdlib.h>
@@ -7,6 +7,7 @@
 #include "scanner.h"
 #include "semantics.h"
 #include "express.h"
+#include "codegen.h"
 
 //Global variable storing the currently processed token
 static Token current_token;
@@ -868,69 +869,113 @@ int parse(void) {
   int main_count = 0;
 
   scanner_init();
-  if (sem_init() != 0)
+  if (sem_init() != 0) {
+    codegen_abort();
     return ERR_INTERNAL;
+  }
+
+  //Initialize IFJcode26 generation and built-in functions
+  codegen_program_start();
+  codegen_builtins();
 
   if (get_next_token(&current_token) != 0) {
-      return 1;
-    }
+    codegen_abort();
+    sem_cleanup();
+    return 1;
+  }
 
   result = parse_prolog();
   if (result != 0) {
-      return result;
-    }
-
-  //Main parser loop
-  while (current_token.type != TOKEN_EOF) {
-      if (current_token.type == TOKEN_NEWLINE) {
-          //skip empty lines
-          if (get_next_token(&current_token) != 0) {
-            return 1;
-          }
-      } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
-          //Semantic error 4: multiple @main definitions
-        if (main_count > 0)
-            return 4;
-        main_count++;
-
-        //Fetch next token (can be "def" directly or on the next line)
-        if (get_next_token(&current_token) != 0)
-          return 1;
-
-        while (current_token.type == TOKEN_NEWLINE) {
-            if (get_next_token(&current_token) != 0)
-              return 1;
-          }
-
-        if (current_token.type != TOKEN_KW_DEF)
-          return 2;
-
-        result = parse_function(true);
-        if (result != 0)
-          return result;
-      } else if (current_token.type == TOKEN_KW_DEF) {
-          result = parse_function(false);
-        if (result != 0) {
-            return result;
-        }
-      } else {
-        return 2;
-      }
-  }
-
-  //Semantic error 3: missing mandatory @main function
-  if (main_count == 0)
-    return 3;
-
-  //Validate that all called functions exist (Error 3) and have matching param count (Error 5)
-  result = sem_validate_pending_calls();
-  if (result != 0) {
+    codegen_abort();
     sem_cleanup();
     token_free(&current_token);
     return result;
   }
 
+  //Main parser loop
+  while (current_token.type != TOKEN_EOF) {
+    if (current_token.type == TOKEN_NEWLINE) {
+      //skip empty lines
+      if (get_next_token(&current_token) != 0) {
+        codegen_abort();
+        sem_cleanup();
+        return 1;
+      }
+    } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
+      //Semantic error 4: multiple @main definitions
+      if (main_count > 0) {
+        codegen_abort();
+        sem_cleanup();
+        token_free(&current_token);
+        return 4;
+      }
+      main_count++;
+
+      //Fetch next token (can be "def" directly or on the next line)
+      if (get_next_token(&current_token) != 0) {
+        codegen_abort();
+        sem_cleanup();
+        return 1;
+      }
+
+      while (current_token.type == TOKEN_NEWLINE) {
+        if (get_next_token(&current_token) != 0) {
+          codegen_abort();
+          sem_cleanup();
+          return 1;
+        }
+      }
+
+      if (current_token.type != TOKEN_KW_DEF) {
+        codegen_abort();
+        sem_cleanup();
+        token_free(&current_token);
+        return 2;
+      }
+
+      result = parse_function(true);
+      if (result != 0) {
+        codegen_abort();
+        sem_cleanup();
+        token_free(&current_token);
+        return result;
+      }
+    } else if (current_token.type == TOKEN_KW_DEF) {
+      result = parse_function(false);
+      if (result != 0) {
+        codegen_abort();
+        sem_cleanup();
+        token_free(&current_token);
+        return result;
+      }
+    } else {
+      codegen_abort();
+      sem_cleanup();
+      token_free(&current_token);
+      return 2;
+    }
+  }
+
+  //Semantic error 3: missing mandatory @main function
+  if (main_count == 0) {
+    codegen_abort();
+    sem_cleanup();
+    token_free(&current_token);
+    return 3;
+  }
+
+  //Validate that all called functions exist (Error 3) and have matching param count (Error 5)
+  result = sem_validate_pending_calls();
+  if (result != 0) {
+    codegen_abort();
+    sem_cleanup();
+    token_free(&current_token);
+    return result;
+  }
+
+  //Clean up semantic analyzer and print the complete generated program to stdout
   sem_cleanup();
   token_free(&current_token);
+  codegen_program_finish();
   return 0;
 }
