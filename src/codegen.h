@@ -1,14 +1,14 @@
-//
-// Created by slpet on 10/18/2026.
-//
+// project: IFJ26 Compiler
+// Author: Petronela Slaninakova <xslanip00>
 
 #ifndef IFJ_CODEGEN_H
 #define IFJ_CODEGEN_H
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stddef.h>
 
-// prints the mandatory .IFJcode26 header to stdout
+// writes the mandatory .IFJcode26 header to the output buffer
 void gen_header (void);
 
 // helper function for escaping
@@ -25,7 +25,8 @@ void gen_return (void);
 // instruction MOVE for every data type
 void gen_move_var (const char *dest_frame, const char *dest_name,
                    const char *src_frame, const char *src_name);
-void gen_move_int (const char *dest_frame, const char *dest_name, int value);
+void gen_move_int (const char *dest_frame, const char *dest_name,
+                   long long value);
 void gen_move_float (const char *dest_frame, const char *dest_name,
                      double value);
 void gen_move_string (const char *dest_frame, const char *dest_name,
@@ -35,7 +36,7 @@ void gen_move_nil (const char *dest_frame, const char *dest_name);
 
 // data stack operations
 void gen_pushs_var (const char *frame, const char *name);
-void gen_pushs_int (int value);
+void gen_pushs_int (long long value);
 void gen_pushs_float (double value);
 void gen_pushs_string (const char *value);
 void gen_pushs_bool (bool value);
@@ -124,7 +125,7 @@ void gen_int2strs (void);
 void gen_read (const char *dst_frame, const char *dst_name, const char *type);
 
 void gen_write_var (const char *src_frame, const char *src_name);
-void gen_write_int (int value);
+void gen_write_int (long long value);
 void gen_write_float (double value);
 void gen_write_string (const char *value);
 void gen_write_bool (bool value);
@@ -191,10 +192,56 @@ void gen_exit_int (int exit_code);
 void gen_break (void);
 
 void gen_dprint_var (const char *src_frame, const char *src_name);
-void gen_dprint_int (int value);
+void gen_dprint_int (long long value);
 void gen_dprint_float (double value);
 void gen_dprint_string (const char *value);
 void gen_dprint_bool (bool value);
 void gen_dprint_nil (void);
+
+// high-level code generation helpers
+int codegen_next_label_id (void);
+void codegen_program_start (void);
+
+void codegen_builtins (void);
+
+// control flow & function helpers
+void codegen_func_start (const char *func_name, bool is_main);
+void codegen_func_end (bool is_main);
+
+void codegen_if_start (int label_id);
+void codegen_if_else (int label_id);
+void codegen_if_end (int label_id);
+
+void codegen_while_start (int label_id);
+void codegen_while_cond (int label_id);
+void codegen_while_end (int label_id);
+
+// Stack helpers for operations not natively available as stack instructions
+void codegen_concat_stack (void);
+void codegen_les (void);
+void codegen_ges (void);
+void codegen_neqs (void);
+
+// local variables
+void codegen_declare_var (const char *name);
+void codegen_var_define (const char *name);
+void codegen_func_param (const char *name, int index);
+void codegen_var_name (char *dst, size_t size, const char *name, int scope_id);
+
+// calls and returns
+void codegen_call (const char *name, int argc, bool is_builtin);
+void codegen_return_value (void);
+void codegen_return_unit (void);
+void codegen_push_unit (void);
+void codegen_discard (void);
+
+// expressions
+void codegen_int2float_second (void);
+void codegen_neg (bool is_float);
+void codegen_wrap_int (void);
+
+// end of generation
+void codegen_program_finish (void);
+void codegen_abort (void);
 
 #endif // IFJ_CODEGEN_H
