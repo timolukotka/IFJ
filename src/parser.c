@@ -108,8 +108,9 @@ int parse_prolog(void) {
 /*
  *Parses formal parameters: ( [id : Type (, id : Type)* [,] ] )
  */
-static int parse_params(void) {
+static int parse_params(int *param_count) {
   int result;
+  *param_count = 0;
 
   //Empty parameter list: ()
   if (current_token.type == TOKEN_RPAREN) {
@@ -132,6 +133,8 @@ static int parse_params(void) {
 
     if (!is_type(current_token.type))
       return 2;
+
+    (*param_count)++;
 
     //Fetch next token after type
     if (get_next_token(&current_token) != 0)
@@ -615,8 +618,10 @@ static int parse_statement(void) {
 /*
  *Parses basic function header def id()
  */
-int parse_function(void) {
+static int parse_function(bool is_main) {
   int result;
+  int param_count = 0;
+  TokenType return_type = TOKEN_NONE;
 
   //Check function identifier
   result = check_next_token(TOKEN_IDENTIFIER);
@@ -633,7 +638,7 @@ int parse_function(void) {
     return 1;
 
   //Parse parameters
-  result = parse_params();
+  result = parse_params(&param_count);
   if (result != 0)
     return result;
 
@@ -649,9 +654,19 @@ int parse_function(void) {
       if (!is_type(current_token.type))
         return 2;
 
+      return_type = current_token.type;
+
       if (get_next_token(&current_token) != 0)
         return 1;
   }
+
+  //Semantic validation for @main function
+  if (is_main) {
+    result = sem_check_main(param_count, return_type);
+    if (result != 0)
+      return result;
+  }
+
   //Mandatory "="
   if (current_token.type != TOKEN_ASSIGN)
     return 2;
@@ -711,11 +726,11 @@ int parse(void) {
         if (current_token.type != TOKEN_KW_DEF)
           return 2;
 
-        result = parse_function();
+        result = parse_function(true);
         if (result != 0)
           return result;
       } else if (current_token.type == TOKEN_KW_DEF) {
-          result = parse_function();
+          result = parse_function(false);
         if (result != 0) {
             return result;
         }
