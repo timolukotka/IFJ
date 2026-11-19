@@ -16,15 +16,15 @@ typedef struct elem
     struct elem *next;
 } elem_t;
 
-typedef struct stack
+typedef struct scope_stack
 {
     elem_t *top;
-} stack_t;
+} scope_stack_t;
 
 // structure for the table of symbols
 typedef struct
 {
-    stack_t *current_levels;   // Stack of the BST tree for local scope (bottom = global scope, top = innermost local scope
+    scope_stack_t *current_levels;   // Stack of the BST tree for local scope (bottom = global scope, top = innermost local scope
 } sym_table_t;
 
 /*
@@ -69,3 +69,4 @@ sym_data_t* symtable_search_local(sym_table_t *symtable, const char *key);
 void symtable_delete_table(sym_table_t *symtable);
 
 #endif
+
