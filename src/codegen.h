@@ -6,8 +6,9 @@
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stddef.h>
 
-// prints the mandatory .IFJcode26 header to stdout
+// writes the mandatory .IFJcode26 header to the output buffer
 void gen_header (void);
 
 // helper function for escaping
@@ -220,5 +221,27 @@ void codegen_concat_stack (void);
 void codegen_les (void);
 void codegen_ges (void);
 void codegen_neqs (void);
+
+// local variables
+void codegen_declare_var (const char *name);
+void codegen_var_define (const char *name);
+void codegen_func_param (const char *name, int index);
+void codegen_var_name (char *dst, size_t size, const char *name, int scope_id);
+
+// calls and returns
+void codegen_call (const char *name, int argc, bool is_builtin);
+void codegen_return_value (void);
+void codegen_return_unit (void);
+void codegen_push_unit (void);
+void codegen_discard (void);
+
+// expressions
+void codegen_int2float_second (void);
+void codegen_neg (bool is_float);
+void codegen_wrap_int (void);
+
+// end of generation
+void codegen_program_finish (void);
+void codegen_abort (void);
 
 #endif // IFJ_CODEGEN_H
