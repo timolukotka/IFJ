@@ -8,13 +8,16 @@
 #include "express.h"
 
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
-#define EXPR_SUCCESS       0
-#define EXPR_ERR_LEXICAL   1
-#define EXPR_ERR_SYNTAX    2
-#define EXPR_ERR_UNDEFINED 3
-#define EXPR_ERR_TYPE      6
-#define EXPR_ERR_INTERNAL  99
+#define EXPR_SUCCESS        0
+#define EXPR_ERR_LEXICAL    1
+#define EXPR_ERR_SYNTAX     2
+#define EXPR_ERR_UNDEFINED  3
+#define EXPR_ERR_TYPE       6
+#define EXPR_ERR_INTERNAL   99
+#define EXPR_STACK_INIT_CAP 32
 
 /**
  * @brief Terminal symbol categories used to index the precedence table
@@ -101,6 +104,128 @@ static PrecSymbol token_to_prec_symbol(TokenType type, bool expect_operand, int 
     }
 }
 
+/**
+ * @brief Kinds of entries stored on the operator-precedence stack
+ */
+typedef enum {
+    ITEM_TERMINAL, // Terminal symbol (including bottom sentinel '$')
+    ITEM_HANDLE,   // '<' shift marker inserted after top-most terminal
+    ITEM_EXPR      // Reduced nonterminal E with inferred type metadata
+} StackItemKind;
+
+/**
+ * @brief Single entry on the expression precedence stack
+ */
+typedef struct {
+    StackItemKind kind;
+    PrecSymbol prec;           // Valid when kind == ITEM_TERMINAL
+    TokenType tok_type;        // Original token type (distinguishes * vs /, < vs <=, etc.)
+    sym_data_type_t data_type; // Inferred type for ITEM_EXPR or resolved operand
+    bool is_constant;          // True if value comes purely from literals
+} ExprStackItem;
+
+/**
+ * @brief Growable stack used during bottom-up expression parsing
+ */
+typedef struct {
+    ExprStackItem *items;
+    size_t size;
+    size_t capacity;
+} ExprStack;
+
+static int stack_reserve(ExprStack *stack, size_t needed)
+{
+    if (needed <= stack->capacity) {
+        return EXPR_SUCCESS;
+    }
+
+    size_t new_cap = (stack->capacity == 0) ? EXPR_STACK_INIT_CAP : stack->capacity;
+    while (new_cap < needed) {
+        new_cap *= 2;
+    }
+
+    ExprStackItem *new_items = (ExprStackItem *)realloc(
+        stack->items, new_cap * sizeof(ExprStackItem));
+    if (new_items == NULL) {
+        return EXPR_ERR_INTERNAL;
+    }
+
+    stack->items = new_items;
+    stack->capacity = new_cap;
+    return EXPR_SUCCESS;
+}
+
+static int stack_push(ExprStack *stack, ExprStackItem item)
+{
+    int err = stack_reserve(stack, stack->size + 1);
+    if (err != EXPR_SUCCESS) {
+        return err;
+    }
+
+    stack->items[stack->size++] = item;
+    return EXPR_SUCCESS;
+}
+
+static int stack_init(ExprStack *stack)
+{
+    stack->items = (ExprStackItem *)malloc(EXPR_STACK_INIT_CAP * sizeof(ExprStackItem));
+    if (stack->items == NULL) {
+        stack->size = 0;
+        stack->capacity = 0;
+        return EXPR_ERR_INTERNAL;
+    }
+
+    stack->size = 0;
+    stack->capacity = EXPR_STACK_INIT_CAP;
+
+    ExprStackItem sentinel = { ITEM_TERMINAL, PREC_DOLLAR, TOKEN_NONE, TYPE_UNIT, false };
+    return stack_push(stack, sentinel);
+}
+
+static void stack_free(ExprStack *stack)
+{
+    free(stack->items);
+    stack->items = NULL;
+    stack->size = 0;
+    stack->capacity = 0;
+}
+
+static int stack_top_terminal_index(const ExprStack *stack)
+{
+    for (int i = (int)stack->size - 1; i >= 0; i--) {
+        if (stack->items[i].kind == ITEM_TERMINAL) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int stack_insert_handle_after_top_terminal(ExprStack *stack)
+{
+    int top_term = stack_top_terminal_index(stack);
+    if (top_term < 0) {
+        return EXPR_ERR_INTERNAL;
+    }
+
+    int err = stack_reserve(stack, stack->size + 1);
+    if (err != EXPR_SUCCESS) {
+        return err;
+    }
+
+    size_t insert_pos = (size_t)(top_term + 1);
+    size_t tail_count = stack->size - insert_pos;
+    if (tail_count > 0) {
+        memmove(&stack->items[insert_pos + 1],
+                &stack->items[insert_pos],
+                tail_count * sizeof(ExprStackItem));
+    }
+
+    ExprStackItem handle = { ITEM_HANDLE, PREC_DOLLAR, TOKEN_NONE, TYPE_UNIT, false };
+    stack->items[insert_pos] = handle;
+    stack->size++;
+    return EXPR_SUCCESS;
+}
+
 int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result)
 {
     (void)symtable;
@@ -108,10 +233,33 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
         return EXPR_ERR_INTERNAL;
     }
 
-    PrecSymbol sym = token_to_prec_symbol(lookahead->type, true, 0);
-    PrecAction act = prec_table[PREC_DOLLAR][sym];
+    ExprStack stack;
+    int err = stack_init(&stack);
+    if (err != EXPR_SUCCESS) {
+        return err;
+    }
+
+    int top_idx = stack_top_terminal_index(&stack);
+    PrecSymbol top_sym = (top_idx >= 0) ? stack.items[top_idx].prec : PREC_DOLLAR;
+    PrecSymbol in_sym = token_to_prec_symbol(lookahead->type, true, 0);
+    PrecAction act = prec_table[top_sym][in_sym];
+
     if (act == ACT_ERR || act == ACT_DONE) {
+        stack_free(&stack);
         return EXPR_ERR_SYNTAX;
+    }
+
+    err = stack_insert_handle_after_top_terminal(&stack);
+    if (err != EXPR_SUCCESS) {
+        stack_free(&stack);
+        return err;
+    }
+
+    ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, TYPE_UNIT, false };
+    err = stack_push(&stack, shifted);
+    stack_free(&stack);
+    if (err != EXPR_SUCCESS) {
+        return err;
     }
 
     result->type = TYPE_UNIT;
