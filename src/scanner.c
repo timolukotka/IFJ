@@ -116,17 +116,25 @@ static void skip_line_comment(void)
 }
 
 /**
- * @brief Skips a nested block comment, opening slash-star already read
+ * @brief Skips a nested block comment, opening slash-star already read.
+ * Sets @p had_newline to true if the comment contained at least one '\n'.
  *
  * @return 0 on success, or 1 (LEXICAL_ERROR) if EOF is reached before closing.
  */
-static int skip_block_comment(void)
+static int skip_block_comment(bool *had_newline)
 {
+    if (had_newline != NULL) {
+        *had_newline = false;
+    }
+
     int depth = 1;
     while (depth > 0) {
         int c = next_char();
         if (c == EOF) {
             return LEXICAL_ERROR;
+        }
+        if (c == '\n' && had_newline != NULL) {
+            *had_newline = true;
         }
         if (c == '/') {
             int next = next_char();
@@ -145,6 +153,24 @@ static int skip_block_comment(void)
         }
     }
     return SCANNER_SUCCESS;
+}
+
+/**
+ * @brief Checks that only horizontal whitespace precedes '\n' or EOF after
+ * a multiline block comment. Leaves '\n' or EOF in the stream for the caller.
+ */
+static int expect_eol_after_multiline_comment(void)
+{
+    int c;
+    while ((c = next_char()) == ' ' || c == '\t' || c == '\r') {
+        // Only horizontal whitespace is allowed before EOL
+    }
+    if (c == '\n' || c == EOF) {
+        unget_char(c);
+        return SCANNER_SUCCESS;
+    }
+    unget_char(c);
+    return LEXICAL_ERROR;
 }
 
 /**
@@ -184,9 +210,16 @@ static int handle_line_indentation(Token *token, bool *emitted)
             if (next == '/') {
                 skip_line_comment();
             } else if (next == '*') {
-                int err = skip_block_comment();
+                bool had_nl = false;
+                int err = skip_block_comment(&had_nl);
                 if (err != SCANNER_SUCCESS) {
                     return err;
+                }
+                if (had_nl) {
+                    err = expect_eol_after_multiline_comment();
+                    if (err != SCANNER_SUCCESS) {
+                        return err;
+                    }
                 }
                 seen_block_comment = true;
             } else {
@@ -808,9 +841,16 @@ int get_next_token(Token *token)
                     continue;
                 }
                 if (next == '*') {
-                    int err = skip_block_comment();
+                    bool had_nl = false;
+                    int err = skip_block_comment(&had_nl);
                     if (err != SCANNER_SUCCESS) {
                         return err;
+                    }
+                    if (had_nl) {
+                        err = expect_eol_after_multiline_comment();
+                        if (err != SCANNER_SUCCESS) {
+                            return err;
+                        }
                     }
                     continue;
                 }
