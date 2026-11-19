@@ -1,0 +1,12 @@
+import ifj26.*
+
+@main def main(): Unit =
+  val x = 5
+  if x < 10 then
+    print("small\n")
+  else
+    print("big\n")
+  if x == 7 then
+    print("seven\n")
+  else
+    print("not seven\n")

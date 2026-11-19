@@ -1,0 +1,20 @@
+import ifj26.*
+
+@main def main(): Unit =
+  val s = "abcdef"
+  val n = strLength(s)
+  val sub = subStr(s, 1, 4)
+  val c = ord(s, 0)
+  val ch = chr(66)
+  val ns = toStr(n)
+  print(sub)
+  print("\n")
+  print(c)
+  print("\n")
+  print(ch)
+  print("\n")
+  print(ns)
+  print("\n")
+  val cat = "x" + sub
+  print(cat)
+  print("\n")
