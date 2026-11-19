@@ -99,3 +99,39 @@ int sem_enter_scope(void) {
 void sem_exit_scope(void) {
   symtable_exit_scope (&symtable);
 }
+
+/*
+ *Validates assignment to variable
+ */
+int sem_check_assignment(const char *name) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+    }
+
+  sym_data_t *sym = symtable_search (&symtable, name);
+  if (sym == NULL) {
+      return ERR_SEM_UNDEF; //Error 3: undefined variable
+    }
+
+  if (sym->kind == SYMBOL_VAL) {
+    return ERR_SEM_IMMUTABLE; //Error 7: write to val
+    }
+
+  return ERR_OK;
+}
+
+/*
+ *Validates variable usage in expressions or returns
+ */
+int sem_check_var_use(const char *name) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+    }
+
+  sym_data_t *sym = symtable_search(&symtable, name);
+  if (sym == NULL) {
+    return ERR_SEM_UNDEF; //Error 3: undefined variable
+    }
+
+  return ERR_OK;
+}

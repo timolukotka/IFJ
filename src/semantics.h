@@ -54,4 +54,18 @@ void sem_exit_scope(void);
  */
 int sem_define_var(const char *name, bool is_val, TokenType type);
 
+/*
+ *Validates assignment to variable:
+ * - Returns ERR_SEM_UNDEF (3) if variable is not defined
+ * - Returns ERR_SEM_IMMUTABLE (7) if variable is immutable (val)
+ */
+int sem_check_assignment(const char *name);
+
+/*
+ *Validates usage of variable:
+ * - Returns ERR_SEM_UNDEF (3) if variable is not defined
+ */
+int sem_check_var_use(const char *name);
+
+
 #endif // IFJ_SEMANTICS_H

@@ -519,12 +519,23 @@ static int parse_arguments(void) {
  */
 static int parse_id_statement(void) {
   int result;
+  char *id_name = strdup(current_token.value.str_val);
+  if (id_name == NULL)
+    return ERR_INTERNAL;
 
   //Fetch token after identifier can be "=", "(", EOL (standalone expression)
-  if (get_next_token(&current_token) != 0)
+  if (get_next_token(&current_token) != 0) {
+    free(id_name);
     return 1;
+  }
 
   if (current_token.type == TOKEN_ASSIGN) {
+    //Semantic check: must exist (Error 3) and must be mutable (Error 7)
+    result = sem_check_assignment(id_name);
+    free(id_name);
+    if (result != 0)
+      return result;
+
     //Assigment: id = expression (x = 42, x = i + 1, x = readInt())
     if (get_next_token(&current_token) != 0)
       return 1;
@@ -542,6 +553,7 @@ static int parse_id_statement(void) {
 
     return 0;
   } else if (current_token.type == TOKEN_LPAREN) {
+    free(id_name);
     //Standalone function call: id(args) print(result)
     if (get_next_token(&current_token) != 0)
       return 1;
@@ -560,12 +572,24 @@ static int parse_id_statement(void) {
 
     return 0;
   } else if (current_token.type == TOKEN_NEWLINE) {
+    //Check that standalone variable expression is defined (Error 3)
+    result = sem_check_var_use(id_name);
+    free(id_name);
+    if (result != 0)
+      return result;
+
     //Standalone identifier expression (implicit return: result\n)
     if (get_next_token(&current_token) != 0)
       return 1;
 
     return 0;
   } else if (is_arithmetic(current_token.type)) {
+    //Check that variable in expression is defined (Error 3)
+    result = sem_check_var_use(id_name);
+    free(id_name);
+    if (result != 0)
+      return result;
+
     while (is_arithmetic(current_token.type)) {
       if (get_next_token(&current_token) != 0)
         return 1;
@@ -602,6 +626,7 @@ static int parse_id_statement(void) {
     return 0;
   }
 
+  free(id_name);
   return 2;
 }
 
