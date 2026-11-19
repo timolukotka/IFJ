@@ -226,9 +226,134 @@ static int stack_insert_handle_after_top_terminal(ExprStack *stack)
     return EXPR_SUCCESS;
 }
 
+static bool is_numeric(sym_data_type_t type)
+{
+    return type == TYPE_INT || type == TYPE_DOUBLE;
+}
+
+/**
+ * @brief Resolves a literal or identifier token to its static data type.
+ */
+static int resolve_operand_token(const Token *tok,
+                                 sym_table_t *symtable,
+                                 sym_data_type_t *out_type,
+                                 bool *out_is_const)
+{
+    switch (tok->type) {
+        case TOKEN_LIT_INT:
+            *out_type = TYPE_INT;
+            *out_is_const = true;
+            return EXPR_SUCCESS;
+        case TOKEN_LIT_DOUBLE:
+            *out_type = TYPE_DOUBLE;
+            *out_is_const = true;
+            return EXPR_SUCCESS;
+        case TOKEN_LIT_STRING:
+            *out_type = TYPE_STRING;
+            *out_is_const = true;
+            return EXPR_SUCCESS;
+        case TOKEN_IDENTIFIER: {
+            if (symtable == NULL || tok->value.str_val == NULL) {
+                return EXPR_ERR_INTERNAL;
+            }
+            sym_data_t *sym = symtable_search(symtable, tok->value.str_val);
+            if (sym == NULL) {
+                return EXPR_ERR_UNDEFINED;
+            }
+            if (sym->kind == SYMBOL_FUNC) {
+                return EXPR_ERR_TYPE;
+            }
+            *out_type = sym->data_type;
+            *out_is_const = false;
+            return EXPR_SUCCESS;
+        }
+        default:
+            return EXPR_ERR_SYNTAX;
+    }
+}
+
+/**
+ * @brief Validates operand type compatibility for unary operators.
+ */
+static int check_unary_type(TokenType op,
+                            sym_data_type_t operand_type,
+                            sym_data_type_t *out_type)
+{
+    if (op == TOKEN_MINUS) {
+        if (!is_numeric(operand_type)) {
+            return EXPR_ERR_TYPE;
+        }
+        *out_type = operand_type;
+        return EXPR_SUCCESS;
+    }
+    return EXPR_ERR_SYNTAX;
+}
+
+/**
+ * @brief Validates operand type compatibility and determines result type for binary operators.
+ */
+static int check_binary_type(TokenType op,
+                             sym_data_type_t left,
+                             sym_data_type_t right,
+                             sym_data_type_t *out_type)
+{
+    switch (op) {
+        case TOKEN_PLUS:
+            if (left == TYPE_STRING && right == TYPE_STRING) {
+                *out_type = TYPE_STRING;
+                return EXPR_SUCCESS;
+            }
+            if (is_numeric(left) && is_numeric(right)) {
+                *out_type = (left == TYPE_DOUBLE || right == TYPE_DOUBLE)
+                                ? TYPE_DOUBLE
+                                : TYPE_INT;
+                return EXPR_SUCCESS;
+            }
+            return EXPR_ERR_TYPE;
+
+        case TOKEN_MINUS:
+        case TOKEN_MUL:
+        case TOKEN_DIV:
+            if (is_numeric(left) && is_numeric(right)) {
+                *out_type = (left == TYPE_DOUBLE || right == TYPE_DOUBLE)
+                                ? TYPE_DOUBLE
+                                : TYPE_INT;
+                return EXPR_SUCCESS;
+            }
+            return EXPR_ERR_TYPE;
+
+        case TOKEN_LT:
+        case TOKEN_LTE:
+        case TOKEN_GT:
+        case TOKEN_GTE:
+            if ((is_numeric(left) && is_numeric(right)) ||
+                (left == TYPE_STRING && right == TYPE_STRING)) {
+                *out_type = TYPE_BOOL;
+                return EXPR_SUCCESS;
+            }
+            return EXPR_ERR_TYPE;
+
+        case TOKEN_EQ:
+        case TOKEN_NEQ:
+            if (left == TYPE_BOOL || right == TYPE_BOOL) {
+                return EXPR_ERR_TYPE;
+            }
+            if ((is_numeric(left) && is_numeric(right)) || left == right) {
+                *out_type = TYPE_BOOL;
+                return EXPR_SUCCESS;
+            }
+            return EXPR_ERR_TYPE;
+
+        default:
+            return EXPR_ERR_SYNTAX;
+    }
+}
+
 int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result)
 {
-    (void)symtable;
+    (void)check_unary_type;
+    (void)check_binary_type;
+
     if (lookahead == NULL || result == NULL) {
         return EXPR_ERR_INTERNAL;
     }
@@ -255,14 +380,24 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
         return err;
     }
 
-    ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, TYPE_UNIT, false };
+    sym_data_type_t op_type = TYPE_UNIT;
+    bool op_const = false;
+    if (in_sym == PREC_OPERAND) {
+        err = resolve_operand_token(lookahead, symtable, &op_type, &op_const);
+        if (err != EXPR_SUCCESS) {
+            stack_free(&stack);
+            return err;
+        }
+    }
+
+    ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };
     err = stack_push(&stack, shifted);
     stack_free(&stack);
     if (err != EXPR_SUCCESS) {
         return err;
     }
 
-    result->type = TYPE_UNIT;
-    result->is_constant = false;
+    result->type = op_type;
+    result->is_constant = op_const;
     return EXPR_SUCCESS;
 }
