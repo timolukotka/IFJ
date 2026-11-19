@@ -182,6 +182,53 @@ static int parse_condition(void) {
 }
 
 /*
+ *Parses a block of statements delimited by INDENT and DEDENT or a single-line statement
+ */
+static int parse_block(void) {
+  int result;
+
+  if (current_token.type == TOKEN_INDENT) {
+      //Indented multi_line block
+      if (next_token () != 0)
+        return 1;
+
+      //Skip empty lines at the start of the block
+      while (current_token.type == TOKEN_NEWLINE) {
+        if (next_token () != 0)
+          return 1;
+      }
+
+      //Parse statements until DEDENT or EOF
+      while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
+          result = parse_statement();
+          if (result != 0)
+            return result;
+
+          //Skip empty lines between statements
+          while (current_token.type == TOKEN_NEWLINE) {
+            if (next_token () != 0)
+              return 1;
+          }
+      }
+
+        //Must close with DEDENT
+        if (current_token.type != TOKEN_DEDENT)
+          return 2;
+
+        //Consume DEDENT and fetch next token
+        if (next_token () != 0)
+          return 1;
+
+        return 0;
+      } else if (is_statement_start(current_token.type)) {
+        //Single-line statement (def halfLength(...) = length / 2.0)
+        return parse_statement();
+      }
+
+  return 2;
+}
+
+/*
  *Parses while loop: while condition do \n body
  */
 static int parse_while(void) {
@@ -199,33 +246,15 @@ static int parse_while(void) {
   if (current_token.type != TOKEN_KW_DO)
     return 2;
 
-  //Must end with EOL
-  result = check_next_token(TOKEN_NEWLINE);
-  if (result != 0)
-    return result;
-
-  //Fetch first token of while body
-  if (get_next_token(&current_token) != 0)
+  if (next_token () != 0)
     return 1;
 
   while (current_token.type == TOKEN_NEWLINE) {
-    if (get_next_token(&current_token) != 0)
+    if (next_token () != 0)
       return 1;
   }
 
-  //Parse statements in while body
-  while (is_statement_start (current_token.type)) {
-    result = parse_statement();
-    if (result != 0)
-      return result;
-
-    while (current_token.type == TOKEN_NEWLINE) {
-        if (get_next_token(&current_token) != 0)
-          return 1;
-    }
-  }
-
-  return 0;
+  return parse_block();
 }
 
 /*
@@ -247,63 +276,31 @@ static int parse_if(void)
   if (current_token.type != TOKEN_KW_THEN)
     return 2;
 
-  //Must end with EOL
-  result = check_next_token(TOKEN_NEWLINE);
-  if (result != 0)
-    return result;
-
-  //Fetch first token of "then" body
-  if (get_next_token(&current_token) != 0)
+  if (next_token () != 0)
     return 1;
 
   while (current_token.type == TOKEN_NEWLINE) {
-    if (get_next_token(&current_token) != 0)
+    if (next_token () != 0)
       return 1;
   }
 
-  //Parse statements in "then" body
-  while (is_statement_start(current_token.type)) {
-    result = parse_statement();
-    if (result != 0)
-      return result;
-
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-  }
+  result = parse_block();
+  if (result != 0)
+    return result;
 
   //Check mandatory "else" keyword
   if (current_token.type != TOKEN_KW_ELSE)
     return 2;
 
-  //Must end with EOL
-  result = check_next_token(TOKEN_NEWLINE);
-  if (result != 0)
-    return result;
-
-  //Fetch first token of "else" body
-  if (get_next_token(&current_token) != 0)
+  if (next_token () != 0)
     return 1;
 
   while (current_token.type == TOKEN_NEWLINE) {
-    if (get_next_token(&current_token) != 0)
+    if (next_token () != 0)
       return 1;
   }
 
-  //Parse statements in "else" body
-  while (is_statement_start (current_token.type)) {
-    result = parse_statement();
-    if (result != 0)
-      return result;
-
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-  }
-
-  return 0;
+  return parse_block();
 }
 
 /*
@@ -664,19 +661,7 @@ int parse_function(void) {
         return 1;
     }
 
-  //Parse statements in function body
-  while (is_statement_start(current_token.type)) {
-    result = parse_statement();
-    if (result != 0)
-      return result;
-
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-  }
-
-  return 0;
+  return parse_block();
 }
 
 int parse(void) {
