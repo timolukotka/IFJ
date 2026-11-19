@@ -35,7 +35,6 @@ static struct {
     int saved_char;
     int unget_depth;
     bool at_line_start;
-    bool eof_reached;
 } scanner_state;
 
 /**
@@ -830,7 +829,6 @@ void scanner_init(void)
     scanner_state.saved_char = EOF;
     scanner_state.unget_depth = 0;
     scanner_state.at_line_start = true;
-    scanner_state.eof_reached = false;
 }
 
 int get_next_token(Token *token)

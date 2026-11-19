@@ -113,6 +113,47 @@ static void test_newlines_and_parens(void)
         token_free(&tok);
     }
 
+    // Indented logical line with multiline parens, blank/comment line, and aligned ')'
+    setup_scanner_input("+\n  (\n    // comment\n\n    -\n  )\n");
+    TokenType indented_expected[] = {
+        TOKEN_PLUS, TOKEN_NEWLINE,
+        TOKEN_INDENT, TOKEN_LPAREN, TOKEN_MINUS, TOKEN_RPAREN, TOKEN_NEWLINE,
+        TOKEN_DEDENT, TOKEN_EOF
+    };
+    size_t ind_count = sizeof(indented_expected) / sizeof(indented_expected[0]);
+    for (size_t i = 0; i < ind_count; i++) {
+        assert(get_next_token(&tok) == 0);
+        assert(tok.type == indented_expected[i]);
+        token_free(&tok);
+    }
+
+    // Continuation line inside (...) not indented more than logical line start -> lexical error (1)
+    setup_scanner_input("(\n-\n)");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
+    assert(get_next_token(&tok) == 1);
+
+    // Indented logical line with continuation at same indent -> lexical error (1)
+    setup_scanner_input("+\n  (\n  -\n  )");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_INDENT);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
+    assert(get_next_token(&tok) == 1);
+
+    // Leading tab on continuation line inside (...) -> lexical error (1)
+    setup_scanner_input("(\n\t-\n)");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
+    assert(get_next_token(&tok) == 1);
+
+    // Closing ')' indented less than logical line start -> lexical error (1)
+    setup_scanner_input("+\n  (\n    -\n )");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_INDENT);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 1);
+
     printf("[PASS] test_newlines_and_parens\n");
 }
 
