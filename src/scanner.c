@@ -28,13 +28,13 @@ static struct {
     int indent_top;
     int dedents_pending;
     int paren_depth;
+    int logical_line_indent;
     int line;
     int column;
     int prev_line_end_col;
     int saved_char;
     int unget_depth;
     bool at_line_start;
-    bool eof_reached;
 } scanner_state;
 
 /**
@@ -116,17 +116,25 @@ static void skip_line_comment(void)
 }
 
 /**
- * @brief Skips a nested block comment, opening slash-star already read
+ * @brief Skips a nested block comment, opening slash-star already read.
+ * Sets @p had_newline to true if the comment contained at least one '\n'.
  *
  * @return 0 on success, or 1 (LEXICAL_ERROR) if EOF is reached before closing.
  */
-static int skip_block_comment(void)
+static int skip_block_comment(bool *had_newline)
 {
+    if (had_newline != NULL) {
+        *had_newline = false;
+    }
+
     int depth = 1;
     while (depth > 0) {
         int c = next_char();
         if (c == EOF) {
             return LEXICAL_ERROR;
+        }
+        if (c == '\n' && had_newline != NULL) {
+            *had_newline = true;
         }
         if (c == '/') {
             int next = next_char();
@@ -143,6 +151,100 @@ static int skip_block_comment(void)
                 unget_char(next);
             }
         }
+    }
+    return SCANNER_SUCCESS;
+}
+
+/**
+ * @brief Checks that only horizontal whitespace precedes '\n' or EOF after
+ * a multiline block comment. Leaves '\n' or EOF in the stream for the caller.
+ */
+static int expect_eol_after_multiline_comment(void)
+{
+    int c;
+    while ((c = next_char()) == ' ' || c == '\t' || c == '\r') {
+        // Only horizontal whitespace is allowed before EOL
+    }
+    if (c == '\n' || c == EOF) {
+        unget_char(c);
+        return SCANNER_SUCCESS;
+    }
+    unget_char(c);
+    return LEXICAL_ERROR;
+}
+
+/**
+ * @brief Checks indentation on continuation lines inside parentheses.
+ * Continuation lines must be indented strictly more than the start of the
+ * logical line (a standalone closing ')' aligned with the logical line start is allowed).
+ */
+static int check_paren_continuation_indent(void)
+{
+    int indent_cols = 0;
+    bool has_leading_tab = false;
+    bool seen_block_comment = false;
+
+    for (;;) {
+        int c = next_char();
+
+        if (c == ' ') {
+            if (!seen_block_comment) {
+                indent_cols++;
+            }
+        } else if (c == '\t') {
+            if (!seen_block_comment) {
+                has_leading_tab = true;
+                indent_cols++;
+            }
+        } else if (c == '\r') {
+            continue;
+        } else if (c == '\n') {
+            indent_cols = 0;
+            has_leading_tab = false;
+            seen_block_comment = false;
+        } else if (c == '/') {
+            int next = next_char();
+            if (next == '/') {
+                skip_line_comment();
+            } else if (next == '*') {
+                bool had_nl = false;
+                int err = skip_block_comment(&had_nl);
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
+                if (had_nl) {
+                    err = expect_eol_after_multiline_comment();
+                    if (err != SCANNER_SUCCESS) {
+                        return err;
+                    }
+                }
+                seen_block_comment = true;
+            } else {
+                unget_char(next);
+                unget_char(c);
+                break;
+            }
+        } else if (c == EOF) {
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        } else {
+            unget_char(c);
+            if (has_leading_tab) {
+                return LEXICAL_ERROR;
+            }
+            if (c == ')') {
+                if (indent_cols < scanner_state.logical_line_indent) {
+                    return LEXICAL_ERROR;
+                }
+            } else if (indent_cols <= scanner_state.logical_line_indent) {
+                return LEXICAL_ERROR;
+            }
+            return SCANNER_SUCCESS;
+        }
+    }
+
+    if (has_leading_tab || indent_cols <= scanner_state.logical_line_indent) {
+        return LEXICAL_ERROR;
     }
     return SCANNER_SUCCESS;
 }
@@ -184,9 +286,16 @@ static int handle_line_indentation(Token *token, bool *emitted)
             if (next == '/') {
                 skip_line_comment();
             } else if (next == '*') {
-                int err = skip_block_comment();
+                bool had_nl = false;
+                int err = skip_block_comment(&had_nl);
                 if (err != SCANNER_SUCCESS) {
                     return err;
+                }
+                if (had_nl) {
+                    err = expect_eol_after_multiline_comment();
+                    if (err != SCANNER_SUCCESS) {
+                        return err;
+                    }
                 }
                 seen_block_comment = true;
             } else {
@@ -209,6 +318,8 @@ static int handle_line_indentation(Token *token, bool *emitted)
     if (has_leading_tab) {
         return LEXICAL_ERROR;
     }
+
+    scanner_state.logical_line_indent = indent_cols;
 
     int current_indent = scanner_state.indent_stack[scanner_state.indent_top];
 
@@ -420,16 +531,16 @@ static int read_digit_run(DynamicString *ds)
 }
 
 /**
- * @brief Scans an Int or Double literal whose first digit is @p first.
+ * @brief Scans an Int or Double literal whose first character is @p first (a digit or '.').
  *
  * A number is made of up to 4 parts:
- *   1. Integer part  (required)  e.g. 42, 1_000
- *   2. Fraction      (optional)  '.' followed by digits, e.g. .5
+ *   1. Integer part  (optional if '.' + digits follow)  e.g. 42, 1_000
+ *   2. Fraction      (optional; required if part 1 omitted)  '.' + digits, e.g. .5
  *   3. Exponent      (optional)  'e'/'E', optional '+'/'-', digits, e.g. e-3
  *   4. Suffix        (optional)  'd' or 'D'
  *
  * Only part 1         -> Int     (42, 1_000)
- * Any of parts 2-4    -> Double  (3.14, 1e3, 1.5e-3, 2d)
+ * Any of parts 2-4    -> Double  (3.14, .5, 1e3, 1.5e-3, 2d)
  *
  * @return 0 on success, 1 on malformed number, 99 on allocation failure.
  */
@@ -440,27 +551,15 @@ static int scan_number(Token *token, int first, int line, int column)
         return INTERNAL_ERROR;
     }
 
-    // Integer part (re-read the first digit so read_digit_run sees it)
-    unget_char(first);
-    int err = read_digit_run(&ds);
-    if (err != SCANNER_SUCCESS) {
-        ds_free(&ds);
-        return err;
-    }
-
-    // Leading zeros are not allowed (e.g. "05", "0_0")
-    if (ds.data[0] == '0' && ds.length > 1) {
-        ds_free(&ds);
-        return LEXICAL_ERROR;
-    }
-
     bool is_double = false;
-    int c = next_char();
+    int c;
+    int err;
 
-    // Fractional part: '.' must be followed by a digit
-    if (c == '.') {
+    if (first == '.') {
+        // Leading-dot Double literal (e.g. .5, .25e-2, .5d)
         is_double = true;
-        if (ds_append_char(&ds, '.') != DS_SUCCESS) {
+        if (ds_append_char(&ds, '0') != DS_SUCCESS ||
+            ds_append_char(&ds, '.') != DS_SUCCESS) {
             ds_free(&ds);
             return INTERNAL_ERROR;
         }
@@ -470,6 +569,37 @@ static int scan_number(Token *token, int first, int line, int column)
             return err;
         }
         c = next_char();
+    } else {
+        // Integer part (re-read the first digit so read_digit_run sees it)
+        unget_char(first);
+        err = read_digit_run(&ds);
+        if (err != SCANNER_SUCCESS) {
+            ds_free(&ds);
+            return err;
+        }
+
+        // Leading zeros are not allowed (e.g. "05", "0_0")
+        if (ds.data[0] == '0' && ds.length > 1) {
+            ds_free(&ds);
+            return LEXICAL_ERROR;
+        }
+
+        c = next_char();
+
+        // Fractional part: '.' must be followed by a digit
+        if (c == '.') {
+            is_double = true;
+            if (ds_append_char(&ds, '.') != DS_SUCCESS) {
+                ds_free(&ds);
+                return INTERNAL_ERROR;
+            }
+            err = read_digit_run(&ds);
+            if (err != SCANNER_SUCCESS) {
+                ds_free(&ds);
+                return err;
+            }
+            c = next_char();
+        }
     }
 
     // Exponent: 'e' or 'E', optional sign, then at least one digit
@@ -533,29 +663,10 @@ static int scan_number(Token *token, int first, int line, int column)
 }
 
 /**
- * @brief Converts a hex digit character to its value.
- *
- * @return 0-15 for [0-9a-fA-F], or -1 if @p c is not a hex digit.
- */
-static int hex_value(int c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
-/**
  * @brief Reads one escape sequence (the backslash is already read) and
  * appends the resulting character to @p ds.
  *
- * Supported: \"  \\  \n  \r  \t  \xHH (exactly two hex digits)
+ * Supported: \"  \\  \n  \r  \t
  *
  * @return 0 on success, 1 on unknown/invalid escape, 99 on allocation failure.
  */
@@ -570,15 +681,6 @@ static int read_escape(DynamicString *ds)
         case 'n':  result = '\n'; break;
         case 'r':  result = '\r'; break;
         case 't':  result = '\t'; break;
-        case 'x': {
-            int high = hex_value(next_char());
-            int low = hex_value(next_char());
-            if (high < 0 || low < 0) {
-                return LEXICAL_ERROR;
-            }
-            result = (char)(high * 16 + low);
-            break;
-        }
         default:
             return LEXICAL_ERROR;
     }
@@ -720,13 +822,13 @@ void scanner_init(void)
     scanner_state.indent_top = 0;
     scanner_state.dedents_pending = 0;
     scanner_state.paren_depth = 0;
+    scanner_state.logical_line_indent = 0;
     scanner_state.line = 1;
     scanner_state.column = 1;
     scanner_state.prev_line_end_col = 1;
     scanner_state.saved_char = EOF;
     scanner_state.unget_depth = 0;
     scanner_state.at_line_start = true;
-    scanner_state.eof_reached = false;
 }
 
 int get_next_token(Token *token)
@@ -763,6 +865,10 @@ int get_next_token(Token *token)
 
         if (c == '\n') {
             if (scanner_state.paren_depth > 0) {
+                int err = check_paren_continuation_indent();
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
                 continue;
             }
             scanner_state.at_line_start = true;
@@ -817,9 +923,16 @@ int get_next_token(Token *token)
                     continue;
                 }
                 if (next == '*') {
-                    int err = skip_block_comment();
+                    bool had_nl = false;
+                    int err = skip_block_comment(&had_nl);
                     if (err != SCANNER_SUCCESS) {
                         return err;
+                    }
+                    if (had_nl) {
+                        err = expect_eol_after_multiline_comment();
+                        if (err != SCANNER_SUCCESS) {
+                            return err;
+                        }
                     }
                     continue;
                 }
@@ -843,8 +956,17 @@ int get_next_token(Token *token)
             case ',':
                 init_token(token, TOKEN_COMMA, tok_line, tok_col);
                 return SCANNER_SUCCESS;
-            case '.':
+            case '.': {
+                int next = next_char();
+                unget_char(next);
+                if (is_digit(next)) {
+                    return scan_number(token, '.', tok_line, tok_col);
+                }
                 init_token(token, TOKEN_DOT, tok_line, tok_col);
+                return SCANNER_SUCCESS;
+            }
+            case ';':
+                init_token(token, TOKEN_SEMICOLON, tok_line, tok_col);
                 return SCANNER_SUCCESS;
             case '=': {
                 int next = next_char();
@@ -957,6 +1079,7 @@ const char *token_type_to_string(TokenType type)
         case TOKEN_COLON:           return "TOKEN_COLON";
         case TOKEN_COMMA:           return "TOKEN_COMMA";
         case TOKEN_DOT:             return "TOKEN_DOT";
+        case TOKEN_SEMICOLON:       return "TOKEN_SEMICOLON";
 
         default:                    return "TOKEN_UNKNOWN";
     }

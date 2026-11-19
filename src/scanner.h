@@ -66,7 +66,8 @@ typedef enum {
     TOKEN_RPAREN,           // )
     TOKEN_COLON,            // :
     TOKEN_COMMA,            // ,
-    TOKEN_DOT               // .
+    TOKEN_DOT,              // .
+    TOKEN_SEMICOLON         // ;
 } TokenType;
 
 /**

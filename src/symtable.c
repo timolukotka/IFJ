@@ -2,17 +2,17 @@
 #include "bst.h"
 #include "symtable.h"
 
-static void init_stack(stack_t *s)
+static void init_stack(scope_stack_t *s)
 {
     s->top = NULL;
 }
 
-static bool is_empty(stack_t *s)
+static bool is_empty(scope_stack_t *s)
 {
     return (s->top == NULL);
 }
 
-static bool push(stack_t *s, bst_node_t *tree)
+static bool push(scope_stack_t *s, bst_node_t *tree)
 {
     elem_t *new_elem_ptr = (elem_t *)malloc(sizeof(elem_t));
 
@@ -24,7 +24,7 @@ static bool push(stack_t *s, bst_node_t *tree)
     return true;
 }
 
-static void pop(stack_t *s)
+static void pop(scope_stack_t *s)
 {
     if (is_empty(s)) return;
 
@@ -33,7 +33,7 @@ static void pop(stack_t *s)
     free(old_top);
 }
 
-static bst_node_t *top(stack_t *s)
+static bst_node_t *top(scope_stack_t *s)
 {
     return s->top->tree;
 }
@@ -43,7 +43,7 @@ bool init_symtable(sym_table_t *table)
     if (table == NULL) return false;
 
     // Allocating stack of the levels of scope
-    table->current_levels = (stack_t *)malloc(sizeof(stack_t));
+    table->current_levels = (scope_stack_t *)malloc(sizeof(scope_stack_t));
     if (table->current_levels == NULL) return false;
 
     init_stack(table->current_levels);
@@ -145,3 +145,4 @@ void symtable_delete_table(sym_table_t *symtable)
         symtable->current_levels = NULL;
     }
 }
+
