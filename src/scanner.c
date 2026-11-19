@@ -254,6 +254,7 @@ static const struct {
     { "then",   TOKEN_KW_THEN },
     { "else",   TOKEN_KW_ELSE },
     { "while",  TOKEN_KW_WHILE },
+    { "do",     TOKEN_KW_DO },
     { "val",    TOKEN_KW_VAL },
     { "var",    TOKEN_KW_VAR },
     { "return", TOKEN_KW_RETURN },
@@ -845,6 +846,9 @@ int get_next_token(Token *token)
             case '.':
                 init_token(token, TOKEN_DOT, tok_line, tok_col);
                 return SCANNER_SUCCESS;
+            case ';':
+                init_token(token, TOKEN_SEMICOLON, tok_line, tok_col);
+                return SCANNER_SUCCESS;
             case '=': {
                 int next = next_char();
                 if (next == '=') {
@@ -922,6 +926,7 @@ const char *token_type_to_string(TokenType type)
         case TOKEN_KW_THEN:         return "TOKEN_KW_THEN";
         case TOKEN_KW_ELSE:         return "TOKEN_KW_ELSE";
         case TOKEN_KW_WHILE:        return "TOKEN_KW_WHILE";
+        case TOKEN_KW_DO:           return "TOKEN_KW_DO";
         case TOKEN_KW_VAL:          return "TOKEN_KW_VAL";
         case TOKEN_KW_VAR:          return "TOKEN_KW_VAR";
         case TOKEN_KW_RETURN:       return "TOKEN_KW_RETURN";
@@ -955,6 +960,7 @@ const char *token_type_to_string(TokenType type)
         case TOKEN_COLON:           return "TOKEN_COLON";
         case TOKEN_COMMA:           return "TOKEN_COMMA";
         case TOKEN_DOT:             return "TOKEN_DOT";
+        case TOKEN_SEMICOLON:       return "TOKEN_SEMICOLON";
 
         default:                    return "TOKEN_UNKNOWN";
     }

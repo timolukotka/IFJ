@@ -64,13 +64,14 @@ static void test_dynamic_string(void)
 
 static void test_operators_and_delimiters(void)
 {
-    setup_scanner_input("+ - * / = == != < <= > >= ( ) : , .");
+    setup_scanner_input("+ - * / = == != < <= > >= ( ) : , . ;");
 
     TokenType expected[] = {
         TOKEN_PLUS,   TOKEN_MINUS,  TOKEN_MUL,   TOKEN_DIV,
         TOKEN_ASSIGN, TOKEN_EQ,     TOKEN_NEQ,   TOKEN_LT,
         TOKEN_LTE,    TOKEN_GT,     TOKEN_GTE,   TOKEN_LPAREN,
         TOKEN_RPAREN, TOKEN_COLON,  TOKEN_COMMA, TOKEN_DOT,
+        TOKEN_SEMICOLON,
         TOKEN_EOF
     };
 
@@ -208,7 +209,7 @@ static void test_indentation(void)
 static void test_identifiers_and_keywords(void)
 {
     setup_scanner_input(
-        "@main def if then else while val var return import "
+        "@main def if then else while do val var return import "
         "Int Double String Unit "
         "my_var _priv123 x1"
     );
@@ -216,8 +217,8 @@ static void test_identifiers_and_keywords(void)
     TokenType expected_kw[] = {
         TOKEN_MAIN_ANNOTATION,
         TOKEN_KW_DEF,    TOKEN_KW_IF,     TOKEN_KW_THEN,   TOKEN_KW_ELSE,
-        TOKEN_KW_WHILE,  TOKEN_KW_VAL,    TOKEN_KW_VAR,    TOKEN_KW_RETURN,
-        TOKEN_KW_IMPORT, TOKEN_TYPE_INT,  TOKEN_TYPE_DOUBLE,
+        TOKEN_KW_WHILE,  TOKEN_KW_DO,     TOKEN_KW_VAL,    TOKEN_KW_VAR,
+        TOKEN_KW_RETURN, TOKEN_KW_IMPORT, TOKEN_TYPE_INT,  TOKEN_TYPE_DOUBLE,
         TOKEN_TYPE_STRING, TOKEN_TYPE_UNIT
     };
 
