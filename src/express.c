@@ -643,3 +643,4 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
     stack_free(&stack);
     return err;
 }
+
