@@ -28,6 +28,7 @@ static struct {
     int indent_top;
     int dedents_pending;
     int paren_depth;
+    int logical_line_indent;
     int line;
     int column;
     int prev_line_end_col;
@@ -174,6 +175,82 @@ static int expect_eol_after_multiline_comment(void)
 }
 
 /**
+ * @brief Checks indentation on continuation lines inside parentheses.
+ * Continuation lines must be indented strictly more than the start of the
+ * logical line (a standalone closing ')' aligned with the logical line start is allowed).
+ */
+static int check_paren_continuation_indent(void)
+{
+    int indent_cols = 0;
+    bool has_leading_tab = false;
+    bool seen_block_comment = false;
+
+    for (;;) {
+        int c = next_char();
+
+        if (c == ' ') {
+            if (!seen_block_comment) {
+                indent_cols++;
+            }
+        } else if (c == '\t') {
+            if (!seen_block_comment) {
+                has_leading_tab = true;
+                indent_cols++;
+            }
+        } else if (c == '\r') {
+            continue;
+        } else if (c == '\n') {
+            indent_cols = 0;
+            has_leading_tab = false;
+            seen_block_comment = false;
+        } else if (c == '/') {
+            int next = next_char();
+            if (next == '/') {
+                skip_line_comment();
+            } else if (next == '*') {
+                bool had_nl = false;
+                int err = skip_block_comment(&had_nl);
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
+                if (had_nl) {
+                    err = expect_eol_after_multiline_comment();
+                    if (err != SCANNER_SUCCESS) {
+                        return err;
+                    }
+                }
+                seen_block_comment = true;
+            } else {
+                unget_char(next);
+                unget_char(c);
+                break;
+            }
+        } else if (c == EOF) {
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        } else {
+            unget_char(c);
+            if (has_leading_tab) {
+                return LEXICAL_ERROR;
+            }
+            if (c == ')') {
+                if (indent_cols < scanner_state.logical_line_indent) {
+                    return LEXICAL_ERROR;
+                }
+            } else if (indent_cols <= scanner_state.logical_line_indent) {
+                return LEXICAL_ERROR;
+            }
+            return SCANNER_SUCCESS;
+        }
+    }
+
+    if (has_leading_tab || indent_cols <= scanner_state.logical_line_indent) {
+        return LEXICAL_ERROR;
+    }
+    return SCANNER_SUCCESS;
+}
+
+/**
  * @brief Checks leading spaces at the start of a line and emits INDENT or DEDENT tokens.
  * Blank lines and comment-only lines are ignored without changing indentation.
  */
@@ -242,6 +319,8 @@ static int handle_line_indentation(Token *token, bool *emitted)
     if (has_leading_tab) {
         return LEXICAL_ERROR;
     }
+
+    scanner_state.logical_line_indent = indent_cols;
 
     int current_indent = scanner_state.indent_stack[scanner_state.indent_top];
 
@@ -744,6 +823,7 @@ void scanner_init(void)
     scanner_state.indent_top = 0;
     scanner_state.dedents_pending = 0;
     scanner_state.paren_depth = 0;
+    scanner_state.logical_line_indent = 0;
     scanner_state.line = 1;
     scanner_state.column = 1;
     scanner_state.prev_line_end_col = 1;
@@ -787,6 +867,10 @@ int get_next_token(Token *token)
 
         if (c == '\n') {
             if (scanner_state.paren_depth > 0) {
+                int err = check_paren_continuation_indent();
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
                 continue;
             }
             scanner_state.at_line_start = true;
