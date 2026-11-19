@@ -3,10 +3,11 @@
 #ifndef IFJ_SEMANTICS_H
 #define IFJ_SEMANTICS_H
 
-#include "stdbool.h"
 #include "scanner.h"
+#include "stdbool.h"
+#include "symtable.h"
 
-//Official compiler exit codes for IFJ26
+// Official compiler exit codes for IFJ26
 typedef enum {
   ERR_OK = 0,
   ERR_LEX = 1,
@@ -52,7 +53,7 @@ void sem_exit_scope(void);
  * - Checks for illegal redefinition in the same scope (returns ERR_SEM_REDEF / 4)
  * - Stores symbol in the symbol table
  */
-int sem_define_var(const char *name, bool is_val, TokenType type);
+int sem_define_var(const char *name, bool is_val, sym_data_type_t type);
 
 /*
  *Validates assignment to variable:
@@ -93,5 +94,22 @@ int sem_check_func_call(const char *name, int arg_count);
  * - Returns ERR_SEM_PARAM (5) if argument count does not match
  */
 int sem_validate_pending_calls(void);
+
+/*
+ *Returns pointer to active symbol table (needed by express parser)
+ */
+sym_table_t *sem_get_symtable(void);
+
+/*
+ * Checks type compatibility for variable assignment/initialization:
+ * - Returns ERR_OK (0) if types match or implicit Int -> Double
+ * - Returns ERR_SEM_TYPE (6) on type mismatch
+ */
+int sem_check_type_compatibility(sym_data_type_t target, sym_data_type_t expr_type);
+
+/*
+ * Helper to convert TokenType (e.g. TOKEN_TYPE_INT) to sym_data_type_t
+ */
+sym_data_type_t sem_token_to_sym_type(TokenType type);
 
 #endif // IFJ_SEMANTICS_H

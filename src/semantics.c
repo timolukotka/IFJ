@@ -29,7 +29,7 @@ typedef struct {
 static param_info_t pending_params[MAX_PARAMS];
 static int pending_param_count = 0;
 
-static sym_data_type_t token_type_to_sym_type(TokenType type) {
+sym_data_type_t sem_token_to_sym_type(TokenType type) {
   switch (type) {
     case TOKEN_TYPE_INT:        return TYPE_INT;
     case TOKEN_TYPE_DOUBLE:     return TYPE_DOUBLE;
@@ -43,7 +43,7 @@ static sym_data_type_t token_type_to_sym_type(TokenType type) {
  *Defines a variable (val or var) in the current local scope.
  *Returns ERR_SEM_REDEF (4) if a variable with this name already exists in the same block.
  */
-int sem_define_var(const char *name, bool is_val, TokenType type) {
+int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   if (name == NULL) {
     return ERR_INTERNAL;
   }
@@ -55,7 +55,7 @@ int sem_define_var(const char *name, bool is_val, TokenType type) {
 
   sym_data_t data;
   data.kind = is_val ? SYMBOL_VAL : SYMBOL_VAR;
-  data.data_type = token_type_to_sym_type(type);
+  data.data_type = type;
   data.initialized = true;
   data.param_cnt = 0;
 
@@ -107,6 +107,7 @@ int sem_init(void) {
 
   //Register built-in functions into global scope
   if (register_builtin("print", 1, TYPE_UNIT) != 0 ||
+      register_builtin("write", 1, TYPE_UNIT) != 0 ||
       register_builtin("readLine", 0, TYPE_STRING) != 0 ||
       register_builtin("readInt", 0, TYPE_INT) != 0 ||
       register_builtin("readDouble", 0, TYPE_DOUBLE) != 0 ||
@@ -219,7 +220,7 @@ int sem_push_params_to_scope(void) {
   for (int i = 0; i < pending_param_count; i++) {
     sym_data_t data;
     data.kind = SYMBOL_VAL; //Formal parameters are immutable
-    data.data_type = token_type_to_sym_type(pending_params[i].type);
+    data.data_type = sem_token_to_sym_type(pending_params[i].type);
     data.initialized = true;
     data.param_cnt = 0;
 
@@ -243,7 +244,7 @@ int sem_define_func(const char *name, int param_count, TokenType ret_type) {
 
   sym_data_t data;
   data.kind = SYMBOL_FUNC;
-  data.data_type = token_type_to_sym_type(ret_type);
+  data.data_type = sem_token_to_sym_type(ret_type);
   data.initialized = true;
   data.param_cnt = param_count;
 
@@ -295,4 +296,18 @@ int sem_validate_pending_calls(void) {
     }
   }
   return ERR_OK;
+}
+
+sym_table_t *sem_get_symtable(void) {
+  return &symtable;
+}
+int sem_check_type_compatibility(sym_data_type_t target, sym_data_type_t expr_type) {
+  if (target == expr_type) {
+    return ERR_OK;
+  }
+  // Implicit conversion: Int -> Double is allowed in IFJ26
+  if (target == TYPE_DOUBLE && expr_type == TYPE_INT) {
+    return ERR_OK;
+  }
+  return ERR_SEM_TYPE; // Error 6: incompatible types
 }
