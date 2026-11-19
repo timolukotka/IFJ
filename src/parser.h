@@ -1,4 +1,4 @@
-/* Project IFJ26, Author: Matúš Heldi (xheldim00) */
+/* Project IFJ26, Author: Matus Heldi (xheldim00) */
 
 #ifndef PARSER_H
 #define PARSER_H
