@@ -211,62 +211,61 @@ static int parse_condition(void) {
 /*
  *Parses a block of statements delimited by INDENT and DEDENT or a single-line statement
  */
-static int parse_block(void) {
+static int parse_block(void)
+{
   int result;
 
   if (current_token.type == TOKEN_INDENT) {
-      //Indented multi_line block
-      if (sem_enter_scope() != 0)
-        return ERR_INTERNAL;
+    //Indented multi_line block
+    if (sem_enter_scope() != 0)
+      return ERR_INTERNAL;
 
     if (sem_push_params_to_scope() != 0)
       return ERR_INTERNAL;
 
+    if (next_token () != 0)
+      return 1;
+
+    //Skip empty lines at the start of the block
+    while (current_token.type == TOKEN_NEWLINE) {
       if (next_token () != 0)
         return 1;
+    }
 
-      //Skip empty lines at the start of the block
+    //Parse statements until DEDENT or EOF
+    while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
+      result = parse_statement();
+      if (result != 0)
+        return result;
+
+      //Skip empty lines between statements
       while (current_token.type == TOKEN_NEWLINE) {
         if (next_token () != 0)
           return 1;
       }
+    }
 
-      //Parse statements until DEDENT or EOF
-      while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-          result = parse_statement();
-          if (result != 0)
-            return result;
+    //Must close with DEDENT
+    if (current_token.type != TOKEN_DEDENT)
+      return 2;
 
-          //Skip empty lines between statements
-          while (current_token.type == TOKEN_NEWLINE) {
-            if (next_token () != 0)
-              return 1;
-          }
-      }
+    //Consume DEDENT and fetch next token
+    if (next_token () != 0)
+      return 1;
 
-        //Must close with DEDENT
-        if (current_token.type != TOKEN_DEDENT)
-          return 2;
+    sem_exit_scope();
+    return 0;
+  } else if (is_statement_start(current_token.type)) {
+    //Single-line statement (def halfLength(...) = length / 2.0)
+    if (sem_enter_scope() != 0)
+      return ERR_INTERNAL;
+    if (sem_push_params_to_scope() != 0)
+      return ERR_INTERNAL;
 
-        //Consume DEDENT and fetch next token
-        if (next_token () != 0)
-          return 1;
-
-        sem_exit_scope();
-        return 0;
-      } else if (is_statement_start(current_token.type)) {
-        //Single-line statement (def halfLength(...) = length / 2.0)
-        if (sem_enter_scope() != 0)
-          return ERR_INTERNAL;
-        if (sem_push_params_to_scope() != 0)
-          return ERR_INTERNAL;
-
-        return parse_statement();
-
-        sem_exit_scope();
-        return result;
-      }
-
+    result = parse_statement();
+    sem_exit_scope();
+    return result;
+  }
   return 2;
 }
 
