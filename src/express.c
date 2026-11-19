@@ -349,11 +349,82 @@ static int check_binary_type(TokenType op,
     }
 }
 
+/**
+ * @brief Reduces the top-most handle (above the nearest ITEM_HANDLE marker)
+ * into a single ITEM_EXPR node with checked type metadata.
+ */
+static int reduce_handle(ExprStack *stack)
+{
+    int handle_idx = -1;
+    for (int i = (int)stack->size - 1; i >= 0; i--) {
+        if (stack->items[i].kind == ITEM_HANDLE) {
+            handle_idx = i;
+            break;
+        }
+    }
+    if (handle_idx < 0) {
+        return EXPR_ERR_SYNTAX;
+    }
+
+    size_t rhs_start = (size_t)(handle_idx + 1);
+    size_t rhs_len = stack->size - rhs_start;
+    ExprStackItem *rhs = &stack->items[rhs_start];
+
+    ExprStackItem reduced = { ITEM_EXPR, PREC_DOLLAR, TOKEN_NONE, TYPE_UNIT, false };
+
+    if (rhs_len == 1 &&
+        rhs[0].kind == ITEM_TERMINAL &&
+        rhs[0].prec == PREC_OPERAND) {
+        // E -> i
+        reduced.data_type = rhs[0].data_type;
+        reduced.is_constant = rhs[0].is_constant;
+    } else if (rhs_len == 2 &&
+               rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_LPAREN &&
+               rhs[1].kind == ITEM_TERMINAL && rhs[1].prec == PREC_RPAREN) {
+        // E -> ()
+        reduced.data_type = TYPE_UNIT;
+        reduced.is_constant = true;
+    } else if (rhs_len == 2 &&
+               rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_UNARY_MINUS &&
+               rhs[1].kind == ITEM_EXPR) {
+        // E -> - E
+        int err = check_unary_type(rhs[0].tok_type, rhs[1].data_type, &reduced.data_type);
+        if (err != EXPR_SUCCESS) {
+            return err;
+        }
+        reduced.is_constant = rhs[1].is_constant;
+    } else if (rhs_len == 3 &&
+               rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_LPAREN &&
+               rhs[1].kind == ITEM_EXPR &&
+               rhs[2].kind == ITEM_TERMINAL && rhs[2].prec == PREC_RPAREN) {
+        // E -> ( E )
+        reduced.data_type = rhs[1].data_type;
+        reduced.is_constant = rhs[1].is_constant;
+    } else if (rhs_len == 3 &&
+               rhs[0].kind == ITEM_EXPR &&
+               rhs[1].kind == ITEM_TERMINAL &&
+               (rhs[1].prec == PREC_MUL_DIV || rhs[1].prec == PREC_ADD_SUB ||
+                rhs[1].prec == PREC_REL || rhs[1].prec == PREC_EQ) &&
+               rhs[2].kind == ITEM_EXPR) {
+        // E -> E op E
+        int err = check_binary_type(rhs[1].tok_type,
+                                    rhs[0].data_type,
+                                    rhs[2].data_type,
+                                    &reduced.data_type);
+        if (err != EXPR_SUCCESS) {
+            return err;
+        }
+        reduced.is_constant = rhs[0].is_constant && rhs[2].is_constant;
+    } else {
+        return EXPR_ERR_SYNTAX;
+    }
+
+    stack->size = (size_t)handle_idx;
+    return stack_push(stack, reduced);
+}
+
 int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result)
 {
-    (void)check_unary_type;
-    (void)check_binary_type;
-
     if (lookahead == NULL || result == NULL) {
         return EXPR_ERR_INTERNAL;
     }
@@ -392,12 +463,20 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
 
     ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };
     err = stack_push(&stack, shifted);
-    stack_free(&stack);
     if (err != EXPR_SUCCESS) {
+        stack_free(&stack);
         return err;
     }
 
-    result->type = op_type;
-    result->is_constant = op_const;
-    return EXPR_SUCCESS;
+    err = reduce_handle(&stack);
+    if (err == EXPR_SUCCESS && stack.size == 2 && stack.items[1].kind == ITEM_EXPR) {
+        result->type = stack.items[1].data_type;
+        result->is_constant = stack.items[1].is_constant;
+    } else {
+        result->type = TYPE_UNIT;
+        result->is_constant = false;
+    }
+
+    stack_free(&stack);
+    return err;
 }
