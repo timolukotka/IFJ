@@ -533,29 +533,10 @@ static int scan_number(Token *token, int first, int line, int column)
 }
 
 /**
- * @brief Converts a hex digit character to its value.
- *
- * @return 0-15 for [0-9a-fA-F], or -1 if @p c is not a hex digit.
- */
-static int hex_value(int c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
-/**
  * @brief Reads one escape sequence (the backslash is already read) and
  * appends the resulting character to @p ds.
  *
- * Supported: \"  \\  \n  \r  \t  \xHH (exactly two hex digits)
+ * Supported: \"  \\  \n  \r  \t
  *
  * @return 0 on success, 1 on unknown/invalid escape, 99 on allocation failure.
  */
@@ -570,15 +551,6 @@ static int read_escape(DynamicString *ds)
         case 'n':  result = '\n'; break;
         case 'r':  result = '\r'; break;
         case 't':  result = '\t'; break;
-        case 'x': {
-            int high = hex_value(next_char());
-            int low = hex_value(next_char());
-            if (high < 0 || low < 0) {
-                return LEXICAL_ERROR;
-            }
-            result = (char)(high * 16 + low);
-            break;
-        }
         default:
             return LEXICAL_ERROR;
     }
