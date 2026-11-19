@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "codegen.h"
+
 #define EXPR_SUCCESS        0
 #define EXPR_ERR_LEXICAL    1
 #define EXPR_ERR_SYNTAX     2
@@ -18,6 +20,11 @@
 #define EXPR_ERR_TYPE       6
 #define EXPR_ERR_INTERNAL   99
 #define EXPR_STACK_INIT_CAP 32
+
+#define EXPR_VAR_FRAME "LF"
+#define EXPR_TMP_FRAME "GF"
+#define EXPR_TMP_OP1   "%expr_op1"
+#define EXPR_TMP_OP2   "%expr_op2"
 
 /**
  * @brief Terminal symbol categories used to index the precedence table
@@ -349,6 +356,110 @@ static int check_binary_type(TokenType op,
     }
 }
 
+void express_emit_temp_defs(void)
+{
+    gen_defvar(EXPR_TMP_FRAME, EXPR_TMP_OP1);
+    gen_defvar(EXPR_TMP_FRAME, EXPR_TMP_OP2);
+}
+
+static void emit_push_operand(const Token *tok)
+{
+    switch (tok->type) {
+        case TOKEN_LIT_INT:
+            gen_pushs_int((int)tok->value.int_val);
+            break;
+        case TOKEN_LIT_DOUBLE:
+            gen_pushs_float(tok->value.double_val);
+            break;
+        case TOKEN_LIT_STRING:
+            gen_pushs_string(tok->value.str_val);
+            break;
+        case TOKEN_IDENTIFIER:
+            gen_pushs_var(EXPR_VAR_FRAME, tok->value.str_val);
+            break;
+        default:
+            break;
+    }
+}
+
+static void emit_unary_op(TokenType op, sym_data_type_t type)
+{
+    if (op == TOKEN_MINUS) {
+        if (type == TYPE_INT) {
+            gen_pushs_int(-1);
+            gen_muls();
+        } else if (type == TYPE_DOUBLE) {
+            gen_pushs_float(-1.0);
+            gen_muls();
+        }
+    }
+}
+
+static void emit_binary_op(TokenType op,
+                           sym_data_type_t left,
+                           sym_data_type_t right,
+                           sym_data_type_t result_type)
+{
+    if (left == TYPE_INT && right == TYPE_DOUBLE) {
+        gen_pops(EXPR_TMP_FRAME, EXPR_TMP_OP2);
+        gen_int2floats();
+        gen_pushs_var(EXPR_TMP_FRAME, EXPR_TMP_OP2);
+    } else if (left == TYPE_DOUBLE && right == TYPE_INT) {
+        gen_int2floats();
+    }
+
+    switch (op) {
+        case TOKEN_PLUS:
+            if (result_type == TYPE_STRING) {
+                gen_pops(EXPR_TMP_FRAME, EXPR_TMP_OP2);
+                gen_pops(EXPR_TMP_FRAME, EXPR_TMP_OP1);
+                gen_concat(EXPR_TMP_FRAME, EXPR_TMP_OP1,
+                           EXPR_TMP_FRAME, EXPR_TMP_OP1,
+                           EXPR_TMP_FRAME, EXPR_TMP_OP2);
+                gen_pushs_var(EXPR_TMP_FRAME, EXPR_TMP_OP1);
+            } else {
+                gen_adds();
+            }
+            break;
+        case TOKEN_MINUS:
+            gen_subs();
+            break;
+        case TOKEN_MUL:
+            gen_muls();
+            break;
+        case TOKEN_DIV:
+            if (result_type == TYPE_INT) {
+                gen_idivs();
+            } else {
+                gen_divs();
+            }
+            break;
+        case TOKEN_LT:
+            gen_lts();
+            break;
+        case TOKEN_GT:
+            gen_gts();
+            break;
+        case TOKEN_LTE:
+            gen_gts();
+            gen_nots();
+            break;
+        case TOKEN_GTE:
+            gen_lts();
+            gen_nots();
+            break;
+        case TOKEN_EQ:
+            gen_eqs();
+            break;
+        case TOKEN_NEQ:
+            gen_eqs();
+            gen_nots();
+            break;
+        default:
+            break;
+    }
+}
+
 /**
  * @brief Reduces the top-most handle (above the nearest ITEM_HANDLE marker)
  * into a single ITEM_EXPR node with checked type metadata.
@@ -384,6 +495,7 @@ static int reduce_handle(ExprStack *stack)
         // E -> ()
         reduced.data_type = TYPE_UNIT;
         reduced.is_constant = true;
+        gen_pushs_nil();
     } else if (rhs_len == 2 &&
                rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_UNARY_MINUS &&
                rhs[1].kind == ITEM_EXPR) {
@@ -393,6 +505,7 @@ static int reduce_handle(ExprStack *stack)
             return err;
         }
         reduced.is_constant = rhs[1].is_constant;
+        emit_unary_op(rhs[0].tok_type, reduced.data_type);
     } else if (rhs_len == 3 &&
                rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_LPAREN &&
                rhs[1].kind == ITEM_EXPR &&
@@ -415,6 +528,10 @@ static int reduce_handle(ExprStack *stack)
             return err;
         }
         reduced.is_constant = rhs[0].is_constant && rhs[2].is_constant;
+        emit_binary_op(rhs[1].tok_type,
+                       rhs[0].data_type,
+                       rhs[2].data_type,
+                       reduced.data_type);
     } else {
         return EXPR_ERR_SYNTAX;
     }
@@ -495,6 +612,7 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
             if (err != EXPR_SUCCESS) {
                 break;
             }
+            emit_push_operand(lookahead);
         }
 
         ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };

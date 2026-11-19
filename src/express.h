@@ -37,4 +37,10 @@ typedef struct {
  */
 int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result);
 
+/**
+ * @brief Emits DEFVAR instructions for global temporary variables used
+ * during expression code generation (string concatenation and implicit Int -> Double).
+ */
+void express_emit_temp_defs(void);
+
 #endif // EXPRESS_H
