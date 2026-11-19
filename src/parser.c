@@ -354,21 +354,42 @@ static int parse_expression(void) {
       if (get_next_token(&current_token) != 0)
         return 1;
     } else if (current_token.type == TOKEN_IDENTIFIER) {
-        if (get_next_token(&current_token) != 0)
+      char *id_name = strdup(current_token.value.str_val);
+      if (id_name == NULL)
+        return ERR_INTERNAL;
+
+        if (get_next_token(&current_token) != 0) {
+          free(id_name);
           return 1;
+        }
 
       //Check if it is a function call: id(args)
       if (current_token.type == TOKEN_LPAREN) {
-        if (get_next_token(&current_token) != 0)
+        if (get_next_token(&current_token) != 0) {
+          free(id_name);
           return 1;
+        }
 
         int arg_count = 0;
         result = parse_arguments(&arg_count);
+        if (result != 0) {
+          free(id_name);
+          return result;
+        }
+
+        result = sem_check_func_call(id_name, arg_count);
+        free(id_name);
         if (result != 0)
           return result;
 
         if (get_next_token(&current_token) != 0)
           return 1;
+      } else {
+        //Variable usage in expression (Error 3 if undefined)
+        result = sem_check_var_use(id_name);
+        free(id_name);
+        if (result != 0)
+          return result;
       }
     } else {
       return 2;
@@ -383,26 +404,47 @@ static int parse_expression(void) {
       if(get_next_token(&current_token) != 0)
         return 1;
     } else if (current_token.type == TOKEN_IDENTIFIER) {
-      if (get_next_token(&current_token) != 0)
+      char *id_name = strdup(current_token.value.str_val);
+      if (id_name == NULL)
+        return ERR_INTERNAL;
+
+      if (get_next_token(&current_token) != 0) {
+        free(id_name);
         return 1;
+      }
 
       if (current_token.type == TOKEN_LPAREN) {
-        if (get_next_token(&current_token) != 0)
+        if (get_next_token(&current_token) != 0) {
+          free(id_name);
           return 1;
+        }
 
         int arg_count = 0;
         result = parse_arguments(&arg_count);
+        if (result != 0) {
+          free(id_name);
+          return result;
+        }
+
+        result = sem_check_func_call(id_name, arg_count);
+        free(id_name);
         if (result != 0)
           return result;
 
         if (get_next_token(&current_token) != 0)
           return 1;
+    } else {
+      //Variable usage in chained expression (Error 3 if undefined)
+      result = sem_check_var_use(id_name);
+      free(id_name);
+      if (result != 0)
+        return result;
       }
     } else {
       return 2;
     }
   }
-
+  
   return 0;
 }
 
