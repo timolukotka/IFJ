@@ -3,59 +3,18 @@
 #include <stdio.h>
 #include <string.h>
 #include "parser.h"
-
-// TODO: Replace with scanner.h
-typedef  enum {
-  TOKEN_KW_IMPORT,
-  TOKEN_KW_DEF,
-  TOKEN_KW_VAL,
-  TOKEN_KW_VAR,
-  TOKEN_KW_RETURN,
-  TOKEN_KW_WHILE,
-  TOKEN_KW_DO,
-  TOKEN_KW_IF,
-  TOKEN_KW_THEN,
-  TOKEN_KW_ELSE,
-  TOKEN_AT,
-  TOKEN_ID,
-  TOKEN_INT_LIT,
-  TOKEN_DOUBLE_LIT,
-  TOKEN_STRING_LIT,
-  TOKEN_UNIT_LIT,
-  TOKEN_LPAREN,
-  TOKEN_RPAREN,
-  TOKEN_COMMA,
-  TOKEN_COLON,
-  TOKEN_ASSIGN,
-  TOKEN_PLUS,
-  TOKEN_MINUS,
-  TOKEN_SLASH,
-  TOKEN_LT,
-  TOKEN_LE,
-  TOKEN_GT,
-  TOKEN_GE,
-  TOKEN_EQ,
-  TOKEN_NEQ,
-  TOKEN_KW_INT,
-  TOKEN_KW_DOUBLE,
-  TOKEN_KW_STRING,
-  TOKEN_KW_UNIT,
-  TOKEN_DOT,
-  TOKEN_STAR,
-  TOKEN_EOL,
-  TOKEN_EOF
-} TokenType;
-
-typedef struct {
-  TokenType type;
-  char *text;
-} Token;
+#include "scanner.h"
 
 //Global variable storing the currently processed token
 static Token current_token;
 
-//Forward declaration of the scanner function
-int get_next_token(Token *token);
+/*
+ *Fetches the next token from scanner while freeing the previous one
+ */
+static int next_token(void) {
+  token_free (&current_token);
+  return get_next_token(&current_token);
+}
 
 static int parse_statement(void);
 static int parse_arguments(void);
@@ -64,35 +23,35 @@ static int parse_arguments(void);
  *Checks if the given token represents a valid IFJ26 data type
  */
 static int is_type(TokenType type) {
-  return (type == TOKEN_KW_INT || type == TOKEN_KW_DOUBLE || type == TOKEN_KW_STRING || type == TOKEN_KW_UNIT);
+  return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE || type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
 }
 
 /*
  *Checks if the given token represents a literal value
  */
 static int is_literal(TokenType type) {
-  return (type == TOKEN_INT_LIT || type == TOKEN_DOUBLE_LIT || type == TOKEN_STRING_LIT || type == TOKEN_UNIT_LIT);
+  return (type == TOKEN_LIT_INT || type == TOKEN_LIT_DOUBLE || type == TOKEN_LIT_STRING);
 }
 
 /*
  *Checks if the given token represents a relational operator
  */
 static int is_relop(TokenType type) {
-  return (type == TOKEN_LT || type == TOKEN_LE || type == TOKEN_GT || type == TOKEN_GE || type == TOKEN_EQ || type == TOKEN_NEQ);
+  return (type == TOKEN_LT || type == TOKEN_LTE || type == TOKEN_GT || type == TOKEN_GTE || type == TOKEN_EQ || type == TOKEN_NEQ);
 }
 
 /*
  *Checks if the given token can start a statement
  */
 static int is_statement_start(TokenType type) {
-  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_ID || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF || is_literal(type) || type == TOKEN_LPAREN);
+  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_IDENTIFIER || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF || is_literal(type) || type == TOKEN_LPAREN);
 }
 
 /*
  *Checks if the given token represents an arithmetic operator
  */
 static int is_arithmetic(TokenType type) {
-  return (type == TOKEN_PLUS || type == TOKEN_MINUS || type == TOKEN_STAR || type == TOKEN_SLASH);
+  return (type == TOKEN_PLUS || type == TOKEN_MINUS || type == TOKEN_MUL || type == TOKEN_DIV);
 }
 
 /*
@@ -100,7 +59,7 @@ static int is_arithmetic(TokenType type) {
  *Returns 0 (success), 1 (lexical error), 2 (syntax error)
  */
 int check_next_token(TokenType expected_type) {
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
       return 1;
     }
 
@@ -119,27 +78,27 @@ int parse_prolog(void) {
   if (current_token.type != TOKEN_KW_IMPORT)
       return 2;
 
-  result = check_next_token(TOKEN_ID);
+  result = check_next_token(TOKEN_IDENTIFIER);
   if (result != 0)
     return result;
 
-  if (strcmp(current_token.text, "ifj26") != 0)
+  if (strcmp(current_token.value.str_val, "ifj26") != 0)
       return 2;
 
   result = check_next_token(TOKEN_DOT);
   if (result != 0)
     return result;
 
-  result = check_next_token(TOKEN_STAR);
+  result = check_next_token(TOKEN_MUL);
   if (result != 0)
     return result;
 
-  result = check_next_token(TOKEN_EOL);
+  result = check_next_token(TOKEN_NEWLINE);
   if (result != 0)
     return result;
 
   //Fetch the next token to prepare for further parsing stages
-  if (get_next_token(&current_token) != 0)
+  if (next_token () != 0)
     return 1;
 
   return 0;
@@ -158,7 +117,7 @@ static int parse_params(void) {
 
   while (1) {
     //Check parameter identifier
-    if (current_token.type != TOKEN_ID)
+    if (current_token.type != TOKEN_IDENTIFIER)
       return 2;
 
     //Check ";"
@@ -198,7 +157,7 @@ static int parse_params(void) {
  */
 static int parse_condition(void) {
   //Left operand
-  if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+  if (!is_literal(current_token.type) && current_token.type != TOKEN_IDENTIFIER)
     return 2;
 
   //Relational operator
@@ -212,7 +171,7 @@ static int parse_condition(void) {
   if (get_next_token(&current_token) != 0)
     return 1;
 
-  if (!is_literal(current_token.type) && current_token.type != TOKEN_ID)
+  if (!is_literal(current_token.type) && current_token.type != TOKEN_IDENTIFIER)
     return 2;
 
   //Fetch token after condition ("do" or "then")
@@ -241,7 +200,7 @@ static int parse_while(void) {
     return 2;
 
   //Must end with EOL
-  result = check_next_token(TOKEN_EOL);
+  result = check_next_token(TOKEN_NEWLINE);
   if (result != 0)
     return result;
 
@@ -249,7 +208,7 @@ static int parse_while(void) {
   if (get_next_token(&current_token) != 0)
     return 1;
 
-  while (current_token.type == TOKEN_EOL) {
+  while (current_token.type == TOKEN_NEWLINE) {
     if (get_next_token(&current_token) != 0)
       return 1;
   }
@@ -260,7 +219,7 @@ static int parse_while(void) {
     if (result != 0)
       return result;
 
-    while (current_token.type == TOKEN_EOL) {
+    while (current_token.type == TOKEN_NEWLINE) {
         if (get_next_token(&current_token) != 0)
           return 1;
     }
@@ -289,7 +248,7 @@ static int parse_if(void)
     return 2;
 
   //Must end with EOL
-  result = check_next_token(TOKEN_EOL);
+  result = check_next_token(TOKEN_NEWLINE);
   if (result != 0)
     return result;
 
@@ -297,7 +256,7 @@ static int parse_if(void)
   if (get_next_token(&current_token) != 0)
     return 1;
 
-  while (current_token.type == TOKEN_EOL) {
+  while (current_token.type == TOKEN_NEWLINE) {
     if (get_next_token(&current_token) != 0)
       return 1;
   }
@@ -308,7 +267,7 @@ static int parse_if(void)
     if (result != 0)
       return result;
 
-    while (current_token.type == TOKEN_EOL) {
+    while (current_token.type == TOKEN_NEWLINE) {
       if (get_next_token(&current_token) != 0)
         return 1;
     }
@@ -319,7 +278,7 @@ static int parse_if(void)
     return 2;
 
   //Must end with EOL
-  result = check_next_token(TOKEN_EOL);
+  result = check_next_token(TOKEN_NEWLINE);
   if (result != 0)
     return result;
 
@@ -327,7 +286,7 @@ static int parse_if(void)
   if (get_next_token(&current_token) != 0)
     return 1;
 
-  while (current_token.type == TOKEN_EOL) {
+  while (current_token.type == TOKEN_NEWLINE) {
     if (get_next_token(&current_token) != 0)
       return 1;
   }
@@ -338,7 +297,7 @@ static int parse_if(void)
     if (result != 0)
       return result;
 
-    while (current_token.type == TOKEN_EOL) {
+    while (current_token.type == TOKEN_NEWLINE) {
       if (get_next_token(&current_token) != 0)
         return 1;
     }
@@ -357,9 +316,9 @@ static int parse_expression(void) {
   if (is_literal (current_token.type)) {
       if (get_next_token(&current_token) != 0)
         return 1;
-    } else if (current_token.type == TOKEN_ID) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
+    } else if (current_token.type == TOKEN_IDENTIFIER) {
+        if (get_next_token(&current_token) != 0)
+          return 1;
 
       //Check if it is a function call: id(args)
       if (current_token.type == TOKEN_LPAREN) {
@@ -385,7 +344,7 @@ static int parse_expression(void) {
     if (is_literal(current_token.type)) {
       if(get_next_token(&current_token) != 0)
         return 1;
-    } else if (current_token.type == TOKEN_ID) {
+    } else if (current_token.type == TOKEN_IDENTIFIER) {
       if (get_next_token(&current_token) != 0)
         return 1;
 
@@ -415,7 +374,7 @@ static int parse_var_def(void) {
   int result;
 
   //Check variable identifier
-  result = check_next_token(TOKEN_ID);
+  result = check_next_token(TOKEN_IDENTIFIER);
   if (result != 0)
     return result;
 
@@ -447,7 +406,7 @@ static int parse_var_def(void) {
   if (result != 0)
     return result;
 
-  if (current_token.type != TOKEN_EOL)
+  if (current_token.type != TOKEN_NEWLINE)
     return 2;
 
   //Fetch next token for subsequent statements
@@ -468,12 +427,12 @@ static int parse_return(void) {
     return 1;
 
   //If there is an expression/value
-  if (current_token.type != TOKEN_EOL) {
+  if (current_token.type != TOKEN_NEWLINE) {
     result = parse_expression();
     if (result != 0)
       return result;
 
-    if (current_token.type != TOKEN_EOL)
+    if (current_token.type != TOKEN_NEWLINE)
       return 2;
   }
 
@@ -495,7 +454,7 @@ static int parse_arguments(void) {
 
   while (1) {
     //Arguments must be literal or v variable identifier
-    if (!is_literal (current_token.type) && current_token.type != TOKEN_ID)
+    if (!is_literal (current_token.type) && current_token.type != TOKEN_IDENTIFIER)
       return 2;
 
     //Fetch next token after argument
@@ -538,7 +497,7 @@ static int parse_id_statement(void) {
       return result;
 
     //Statement must end with EOL
-    if (current_token.type != TOKEN_EOL)
+    if (current_token.type != TOKEN_NEWLINE)
       return 2;
 
     if (get_next_token(&current_token) != 0)
@@ -555,7 +514,7 @@ static int parse_id_statement(void) {
       return result;
 
     //Statement must end with EOL
-    result = check_next_token(TOKEN_EOL);
+    result = check_next_token(TOKEN_NEWLINE);
     if (result != 0)
       return result;
 
@@ -563,7 +522,7 @@ static int parse_id_statement(void) {
       return 1;
 
     return 0;
-  } else if (current_token.type == TOKEN_EOL) {
+  } else if (current_token.type == TOKEN_NEWLINE) {
     //Standalone identifier expression (implicit return: result\n)
     if (get_next_token(&current_token) != 0)
       return 1;
@@ -577,7 +536,7 @@ static int parse_id_statement(void) {
       if (is_literal(current_token.type)) {
         if (get_next_token(&current_token) != 0)
           return 1;
-        } else if (current_token.type == TOKEN_ID) {
+        } else if (current_token.type == TOKEN_IDENTIFIER) {
           if (get_next_token(&current_token) != 0)
             return 1;
 
@@ -597,7 +556,7 @@ static int parse_id_statement(void) {
         }
       }
 
-    if (current_token.type != TOKEN_EOL)
+    if (current_token.type != TOKEN_NEWLINE)
       return 2;
 
     if (get_next_token(&current_token) != 0)
@@ -617,7 +576,7 @@ static int parse_statement(void) {
     return parse_var_def();
   } else if (current_token.type == TOKEN_KW_RETURN) {
     return parse_return();
-  } else if (current_token.type == TOKEN_ID) {
+  } else if (current_token.type == TOKEN_IDENTIFIER) {
     return parse_id_statement();
   } else if (current_token.type == TOKEN_KW_WHILE) {
     return parse_while();
@@ -625,7 +584,7 @@ static int parse_statement(void) {
     return parse_if();
   } else if (is_literal(current_token.type)) {
       //Standalone literal expression (42 or ())
-    int result = check_next_token(TOKEN_EOL);
+    int result = check_next_token(TOKEN_NEWLINE);
     if (result != 0)
       return result;
 
@@ -639,7 +598,7 @@ static int parse_statement(void) {
       if (result != 0)
         return result;
 
-      result = check_next_token(TOKEN_EOL);
+      result = check_next_token(TOKEN_NEWLINE);
       if (result != 0)
         return result;
 
@@ -658,9 +617,9 @@ int parse_function(void) {
   int result;
 
   //Check function identifier
-  result = check_next_token(TOKEN_ID);
-  if (result != 0)
-    return result;
+  result = check_next_token(TOKEN_IDENTIFIER);
+    if (result != 0)
+      return result;
 
   //Check "("
   result = check_next_token(TOKEN_LPAREN);
@@ -700,7 +659,7 @@ int parse_function(void) {
     return 1;
 
   //Skip newlines before body statements
-  while (current_token.type == TOKEN_EOL) {
+  while (current_token.type == TOKEN_NEWLINE) {
       if (get_next_token(&current_token) != 0)
         return 1;
     }
@@ -711,7 +670,7 @@ int parse_function(void) {
     if (result != 0)
       return result;
 
-    while (current_token.type == TOKEN_EOL) {
+    while (current_token.type == TOKEN_NEWLINE) {
       if (get_next_token(&current_token) != 0)
         return 1;
     }
@@ -724,6 +683,7 @@ int parse(void) {
   int result;
   int main_count = 0;
 
+  scanner_init();
   if (get_next_token(&current_token) != 0) {
       return 1;
     }
@@ -735,30 +695,22 @@ int parse(void) {
 
   //Main parser loop
   while (current_token.type != TOKEN_EOF) {
-      if (current_token.type == TOKEN_EOL) {
+      if (current_token.type == TOKEN_NEWLINE) {
           //skip empty lines
           if (get_next_token(&current_token) != 0) {
             return 1;
           }
-      } else if (current_token.type == TOKEN_AT) {
+      } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
           //Semantic error 4: multiple @main definitions
         if (main_count > 0)
             return 4;
         main_count++;
 
-        //Must be followed by "main"
-        result = check_next_token(TOKEN_ID);
-        if (result != 0)
-          return result;
-
-        if (strcmp(current_token.text, "main") != 0)
-          return 2;
-
         //Fetch next token (can be "def" directly or on the next line)
         if (get_next_token(&current_token) != 0)
           return 1;
 
-        while (current_token.type == TOKEN_EOL) {
+        while (current_token.type == TOKEN_NEWLINE) {
             if (get_next_token(&current_token) != 0)
               return 1;
           }
@@ -783,5 +735,6 @@ int parse(void) {
   if (main_count == 0)
     return 3;
 
+  token_free(&current_token);
   return 0;
 }
