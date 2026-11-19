@@ -80,4 +80,18 @@ void sem_clear_params(void);
 int sem_add_param(const char *name, TokenType type);
 int sem_push_params_to_scope(void);
 
+/*
+ *Checks function call semantics:
+ * - If function is already defined: validates argument count (ERR_SEM_PARAM / 5)
+ * - If not yet defined: queues it as a pending call (supports call-before-definition)
+ */
+int sem_check_func_call(const char *name, int arg_count);
+
+/*
+ *Validates all pending function calls at the end of parsing:
+ * - Returns ERR_SEM_UNDEF (3) if called function was never defined
+ * - Returns ERR_SEM_PARAM (5) if argument count does not match
+ */
+int sem_validate_pending_calls(void);
+
 #endif // IFJ_SEMANTICS_H

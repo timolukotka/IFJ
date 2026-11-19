@@ -9,6 +9,26 @@
 static sym_table_t symtable;
 static bool symtable_initialized = false;
 
+#define MAX_PENDING_CALLS 256
+
+typedef struct {
+  char name[128];
+  int arg_count;
+} pending_call_t;
+
+static pending_call_t pending_calls[MAX_PENDING_CALLS];
+static int pending_call_count = 0;
+
+#define MAX_PARAMS 64
+
+typedef struct {
+  char name[128];
+  TokenType type;
+} param_info_t;
+
+static param_info_t pending_params[MAX_PARAMS];
+static int pending_param_count = 0;
+
 static sym_data_type_t token_type_to_sym_type(TokenType type) {
   switch (type) {
     case TOKEN_TYPE_INT:        return TYPE_INT;
@@ -63,6 +83,19 @@ int sem_check_main(int param_count, TokenType return_type) {
   return ERR_OK;
 }
 
+static int register_builtin(const char *name, int param_count, sym_data_type_t ret_type) {
+  sym_data_t data;
+  data.kind = SYMBOL_FUNC;
+  data.data_type = ret_type;
+  data.initialized = true;
+  data.param_cnt = param_count;
+
+  if (!symtable_insert_symbol(&symtable, name, data)) {
+    return ERR_INTERNAL;
+  }
+  return ERR_OK;
+}
+
 /*
  *Initializes semantic analyzer and symbol table
  */
@@ -71,6 +104,21 @@ int sem_init(void) {
       return ERR_INTERNAL;
   }
   symtable_initialized = true;
+
+  //Register built-in functions into global scope
+  if (register_builtin("print", 1, TYPE_UNIT) != 0 ||
+      register_builtin("readLine", 0, TYPE_STRING) != 0 ||
+      register_builtin("readInt", 0, TYPE_INT) != 0 ||
+      register_builtin("readDouble", 0, TYPE_DOUBLE) != 0 ||
+      register_builtin("toStr", 1, TYPE_STRING) != 0 ||
+      register_builtin("toInt", 1, TYPE_INT) != 0 ||
+      register_builtin("strLength", 1, TYPE_INT) != 0 ||
+      register_builtin("subStr", 3, TYPE_STRING) != 0 ||
+      register_builtin("ord", 2, TYPE_INT) != 0 ||
+      register_builtin("chr", 1, TYPE_STRING) != 0) {
+        return ERR_INTERNAL;
+      }
+
   return ERR_OK;
 }
 
@@ -82,6 +130,7 @@ void sem_cleanup(void) {
       symtable_delete_table(&symtable);
       symtable_initialized = false;
   }
+  pending_call_count = 0;
 }
 
 /*
@@ -137,16 +186,6 @@ int sem_check_var_use(const char *name) {
 
   return ERR_OK;
 }
-
-#define MAX_PARAMS 64
-
-typedef struct {
-  char name[128];
-  TokenType type;
-} param_info_t;
-
-static param_info_t pending_params[MAX_PARAMS];
-static int pending_param_count = 0;
 
 void sem_clear_params(void) {
   pending_param_count = 0;
@@ -212,5 +251,48 @@ int sem_define_func(const char *name, int param_count, TokenType ret_type) {
     return ERR_INTERNAL;
   }
 
+  return ERR_OK;
+}
+
+int sem_check_func_call(const char *name, int arg_count) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  sym_data_t *sym = symtable_search(&symtable, name);
+  if (sym != NULL) {
+    //Function exists in symtable (built-in or previously defined)
+    if (sym->kind != SYMBOL_FUNC) {
+      return ERR_SEM_UNDEF; //Identifier is a variable, not a function
+    }
+    if (sym->param_cnt != arg_count) {
+      return ERR_SEM_PARAM; //Error 5: wrong argument count
+    }
+    return ERR_OK;
+  }
+
+  //Not found yet - queue for later validation (call-before-definition)
+  if (pending_call_count >= MAX_PENDING_CALLS) {
+    return ERR_INTERNAL;
+  }
+
+  strncpy(pending_calls[pending_call_count].name, name, sizeof(pending_calls[0].name) - 1);
+  pending_calls[pending_call_count].name[sizeof(pending_calls[0].name) - 1] = '\0';
+  pending_calls[pending_call_count].arg_count = arg_count;
+  pending_call_count++;
+
+  return ERR_OK;
+}
+
+int sem_validate_pending_calls(void) {
+  for (int i = 0; i < pending_call_count; i++) {
+    sym_data_t *sym = symtable_search(&symtable, pending_calls[i].name);
+    if (sym == NULL || sym->kind != SYMBOL_FUNC) {
+      return ERR_SEM_UNDEF; //Error 3: undefined function
+    }
+    if (sym->param_cnt != pending_calls[i].arg_count) {
+      return ERR_SEM_PARAM; //Error 5: wrong argument count
+    }
+  }
   return ERR_OK;
 }

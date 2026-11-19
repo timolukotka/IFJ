@@ -19,7 +19,7 @@ static int next_token(void) {
 }
 
 static int parse_statement(void);
-static int parse_arguments(void);
+static int parse_arguments(int *arg_count);
 
 /*
  *Checks if the given token represents a valid IFJ26 data type
@@ -172,8 +172,13 @@ static int parse_params(int *param_count) {
  */
 static int parse_condition(void) {
   //Left operand
-  if (!is_literal(current_token.type) && current_token.type != TOKEN_IDENTIFIER)
+  if (current_token.type == TOKEN_IDENTIFIER) {
+    int res = sem_check_var_use(current_token.value.str_val);
+    if (res != 0)
+      return res;
+  } else if (!is_literal(current_token.type)) {
     return 2;
+  }
 
   //Relational operator
   if (get_next_token(&current_token) != 0)
@@ -186,8 +191,13 @@ static int parse_condition(void) {
   if (get_next_token(&current_token) != 0)
     return 1;
 
-  if (!is_literal(current_token.type) && current_token.type != TOKEN_IDENTIFIER)
+  if (current_token.type == TOKEN_IDENTIFIER) {
+    int res = sem_check_var_use(current_token.value.str_val);
+    if (res != 0)
+      return res;
+  } else if (!is_literal(current_token.type)) {
     return 2;
+  }
 
   //Fetch token after condition ("do" or "then")
   if (get_next_token(&current_token) != 0)
@@ -244,7 +254,15 @@ static int parse_block(void) {
         return 0;
       } else if (is_statement_start(current_token.type)) {
         //Single-line statement (def halfLength(...) = length / 2.0)
+        if (sem_enter_scope() != 0)
+          return ERR_INTERNAL;
+        if (sem_push_params_to_scope() != 0)
+          return ERR_INTERNAL;
+
         return parse_statement();
+
+        sem_exit_scope();
+        return result;
       }
 
   return 2;
@@ -344,7 +362,8 @@ static int parse_expression(void) {
         if (get_next_token(&current_token) != 0)
           return 1;
 
-        result = parse_arguments();
+        int arg_count = 0;
+        result = parse_arguments(&arg_count);
         if (result != 0)
           return result;
 
@@ -371,7 +390,8 @@ static int parse_expression(void) {
         if (get_next_token(&current_token) != 0)
           return 1;
 
-        result = parse_arguments();
+        int arg_count = 0;
+        result = parse_arguments(&arg_count);
         if (result != 0)
           return result;
 
@@ -496,16 +516,26 @@ static int parse_return(void) {
 /*
  *Parses argument list for function call: ( [ (literal | id) (, (literal | id))* [,] ] )
  */
-static int parse_arguments(void) {
+static int parse_arguments(int *arg_count) {
   //Empty arguments list: ()
   if (current_token.type == TOKEN_RPAREN) {
     return 0;
   }
 
-  while (1) {
-    //Arguments must be literal or v variable identifier
-    if (!is_literal (current_token.type) && current_token.type != TOKEN_IDENTIFIER)
-      return 2;
+  while (1)
+    {
+      //Arguments must be literal or v variable identifier
+      if (is_literal (current_token.type)) {
+        (*arg_count)++;
+      } else if (current_token.type == TOKEN_IDENTIFIER) {
+        //Semantic check: variable used as argument must exist (Error 3)
+        int res = sem_check_var_use(current_token.value.str_val);
+        if (res != 0)
+          return res;
+        (*arg_count)++;
+      } else {
+        return 2;
+      }
 
     //Fetch next token after argument
     if (get_next_token(&current_token) != 0)
@@ -566,12 +596,21 @@ static int parse_id_statement(void) {
 
     return 0;
   } else if (current_token.type == TOKEN_LPAREN) {
-    free(id_name);
     //Standalone function call: id(args) print(result)
-    if (get_next_token(&current_token) != 0)
+    if (get_next_token(&current_token) != 0) {
+      free(id_name);
       return 1;
+    }
 
-    result = parse_arguments();
+    int arg_count = 0;
+    result = parse_arguments(&arg_count);
+    if (result != 0) {
+        free(id_name);
+        return result;
+    }
+
+    result = sem_check_func_call(id_name, arg_count);
+    free(id_name);
     if (result != 0)
       return result;
 
@@ -618,7 +657,8 @@ static int parse_id_statement(void) {
             if (get_next_token(&current_token) != 0)
               return 1;
 
-            result = parse_arguments();
+            int arg_count = 0;
+            result = parse_arguments(&arg_count);
             if (result != 0)
               return result;
 
@@ -842,6 +882,14 @@ int parse(void) {
   //Semantic error 3: missing mandatory @main function
   if (main_count == 0)
     return 3;
+
+  //Validate that all called functions exist (Error 3) and have matching param count (Error 5)
+  result = sem_validate_pending_calls();
+  if (result != 0) {
+    sem_cleanup();
+    token_free(&current_token);
+    return result;
+  }
 
   sem_cleanup();
   token_free(&current_token);
