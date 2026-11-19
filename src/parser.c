@@ -4,6 +4,7 @@
 #include <string.h>
 #include "parser.h"
 #include "scanner.h"
+#include "semantics.h"
 
 //Global variable storing the currently processed token
 static Token current_token;
@@ -189,6 +190,9 @@ static int parse_block(void) {
 
   if (current_token.type == TOKEN_INDENT) {
       //Indented multi_line block
+      if (sem_enter_scope() != 0)
+        return ERR_INTERNAL;
+
       if (next_token () != 0)
         return 1;
 
@@ -219,6 +223,7 @@ static int parse_block(void) {
         if (next_token () != 0)
           return 1;
 
+        sem_exit_scope();
         return 0;
       } else if (is_statement_start(current_token.type)) {
         //Single-line statement (def halfLength(...) = length / 2.0)
@@ -669,6 +674,9 @@ int parse(void) {
   int main_count = 0;
 
   scanner_init();
+  if (sem_init() != 0)
+    return ERR_INTERNAL;
+
   if (get_next_token(&current_token) != 0) {
       return 1;
     }
@@ -720,6 +728,7 @@ int parse(void) {
   if (main_count == 0)
     return 3;
 
+  sem_cleanup();
   token_free(&current_token);
   return 0;
 }
