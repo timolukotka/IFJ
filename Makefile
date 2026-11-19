@@ -41,7 +41,7 @@ format:
 
 # Run automated E2E tests
 test: build
-	bash tests/run_tests.sh
+	bash tests/run_tests.py
 
 # Clean build artifacts
 clean:
