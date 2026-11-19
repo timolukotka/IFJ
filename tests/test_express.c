@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/codegen.h"
 #include "../src/express.h"
 #include "../src/scanner.h"
 #include "../src/symtable.h"
@@ -224,6 +225,12 @@ static void test_unary_minus(void)
     assert(res.type == TYPE_INT);
     token_free(&lookahead);
 
+    setup_expr_input("-2147483648\n", &lookahead);
+    assert(parse_expression(&lookahead, &st, &res) == 0);
+    assert(res.type == TYPE_INT);
+    assert(res.is_constant == true);
+    token_free(&lookahead);
+
     // Unary minus on String -> semantic type error 6
     setup_expr_input("-s\n", &lookahead);
     assert(parse_expression(&lookahead, &st, &res) == 6);
@@ -393,6 +400,7 @@ int main(void)
     test_syntax_errors();
     test_type_errors();
 
+    codegen_abort();
     remove(TEST_EXPR_TMP_FILE);
     fprintf(stderr, "All expression parser tests passed!\n");
     return 0;
