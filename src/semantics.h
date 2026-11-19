@@ -1,8 +1,50 @@
-//
-// Created by Matúš Heldi on 17.10.2026.
-//
+/* Project IFJ26, Author: Matúš Heldi (xheldim00) */
 
 #ifndef IFJ_SEMANTICS_H
 #define IFJ_SEMANTICS_H
+
+#include "stdbool.h"
+#include "scanner.h"
+
+//Official compiler exit codes for IFJ26
+typedef enum {
+  ERR_OK = 0,
+  ERR_LEX = 1,
+  ERR_SYNTAX = 2,
+  ERR_SEM_UNDEF = 3,      // Undefined function, variable or type; missing @main
+  ERR_SEM_REDEF = 4,      // Redefinition of function, variable; duplicate @main
+  ERR_SEM_PARAM = 5,      // Wrong arg count/type; @main has params
+  ERR_SEM_TYPE = 6,       // Type incompatibility; @main wrong return type
+  ERR_SEM_IMMUTABLE = 7,  // Write to immutable variable (val) or parameter
+  ERR_SEM_OTHER = 10,     // Other semantic error
+  ERR_INTERNAL = 99       // Internal compiler error (malloc failure)
+} ErrorCode;
+
+/*
+ *Checks whether the @main function signature comforts to IFJ26:
+ * - Must have 0 parameters (returns ERR_SEM_PARAM / 5 if not)
+ * - Must return Unit (returns ERR_SEM_TYPE / 6 if not)
+ */
+int sem_check_main(int param_count, TokenType return_type);
+
+/*
+ *Initializes semantic analyzer and symbol table
+ */
+int sem_init(void);
+
+/*
+ *Cleans up semantic analyzer and frees symbol table
+ */
+void sem_cleanup(void);
+
+/*
+ *Enters a new scope (entering function body, if branch, while loop)
+ */
+int sem_enter_scope(void);
+
+/*
+ *Leaves the current scope
+ */
+void sem_exit_scope(void);
 
 #endif // IFJ_SEMANTICS_H
