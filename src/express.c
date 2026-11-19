@@ -435,46 +435,91 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
         return err;
     }
 
-    int top_idx = stack_top_terminal_index(&stack);
-    PrecSymbol top_sym = (top_idx >= 0) ? stack.items[top_idx].prec : PREC_DOLLAR;
-    PrecSymbol in_sym = token_to_prec_symbol(lookahead->type, true, 0);
-    PrecAction act = prec_table[top_sym][in_sym];
+    bool expect_operand = true;
+    int open_parens = 0;
 
-    if (act == ACT_ERR || act == ACT_DONE) {
-        stack_free(&stack);
-        return EXPR_ERR_SYNTAX;
-    }
-
-    err = stack_insert_handle_after_top_terminal(&stack);
-    if (err != EXPR_SUCCESS) {
-        stack_free(&stack);
-        return err;
-    }
-
-    sym_data_type_t op_type = TYPE_UNIT;
-    bool op_const = false;
-    if (in_sym == PREC_OPERAND) {
-        err = resolve_operand_token(lookahead, symtable, &op_type, &op_const);
-        if (err != EXPR_SUCCESS) {
-            stack_free(&stack);
-            return err;
+    for (;;) {
+        int top_idx = stack_top_terminal_index(&stack);
+        if (top_idx < 0) {
+            err = EXPR_ERR_INTERNAL;
+            break;
         }
-    }
 
-    ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };
-    err = stack_push(&stack, shifted);
-    if (err != EXPR_SUCCESS) {
-        stack_free(&stack);
-        return err;
-    }
+        PrecSymbol top_sym = stack.items[top_idx].prec;
+        PrecSymbol in_sym = token_to_prec_symbol(
+            lookahead->type, expect_operand, open_parens);
 
-    err = reduce_handle(&stack);
-    if (err == EXPR_SUCCESS && stack.size == 2 && stack.items[1].kind == ITEM_EXPR) {
-        result->type = stack.items[1].data_type;
-        result->is_constant = stack.items[1].is_constant;
-    } else {
-        result->type = TYPE_UNIT;
-        result->is_constant = false;
+        // Reject adjacent operands or parenthesized groups without an operator
+        if (!expect_operand && (in_sym == PREC_OPERAND || in_sym == PREC_LPAREN)) {
+            err = EXPR_ERR_SYNTAX;
+            break;
+        }
+
+        PrecAction action = prec_table[top_sym][in_sym];
+
+        if (action == ACT_DONE) {
+            if (stack.size == 2 && stack.items[1].kind == ITEM_EXPR) {
+                result->type = stack.items[1].data_type;
+                result->is_constant = stack.items[1].is_constant;
+                err = EXPR_SUCCESS;
+            } else {
+                err = EXPR_ERR_SYNTAX;
+            }
+            break;
+        }
+
+        if (action == ACT_ERR) {
+            err = EXPR_ERR_SYNTAX;
+            break;
+        }
+
+        if (action == ACT_REDUCE) {
+            err = reduce_handle(&stack);
+            if (err != EXPR_SUCCESS) {
+                break;
+            }
+            continue;
+        }
+
+        if (action == ACT_SHIFT) {
+            err = stack_insert_handle_after_top_terminal(&stack);
+            if (err != EXPR_SUCCESS) {
+                break;
+            }
+        }
+
+        sym_data_type_t op_type = TYPE_UNIT;
+        bool op_const = false;
+        if (in_sym == PREC_OPERAND) {
+            err = resolve_operand_token(lookahead, symtable, &op_type, &op_const);
+            if (err != EXPR_SUCCESS) {
+                break;
+            }
+        }
+
+        ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };
+        err = stack_push(&stack, shifted);
+        if (err != EXPR_SUCCESS) {
+            break;
+        }
+
+        if (in_sym == PREC_LPAREN) {
+            open_parens++;
+            expect_operand = true;
+        } else if (in_sym == PREC_RPAREN) {
+            open_parens--;
+            expect_operand = false;
+        } else if (in_sym == PREC_OPERAND) {
+            expect_operand = false;
+        } else {
+            expect_operand = true;
+        }
+
+        token_free(lookahead);
+        err = get_next_token(lookahead);
+        if (err != EXPR_SUCCESS) {
+            break;
+        }
     }
 
     stack_free(&stack);
