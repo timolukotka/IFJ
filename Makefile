@@ -45,4 +45,4 @@ test: build
 
 # Clean build artifacts
 clean:
-	rm -f $(TARGET) tests/*.code tests/*.out
+	rm -f $(TARGET) tests/*.code tests/*.out tests/temp_out.ifjcode26
