@@ -211,8 +211,7 @@ static int parse_condition(void) {
 /*
  *Parses a block of statements delimited by INDENT and DEDENT or a single-line statement
  */
-static int parse_block(void)
-{
+static int parse_block(void) {
   int result;
 
   if (current_token.type == TOKEN_INDENT) {
