@@ -1,6 +1,7 @@
 /* Project IFJ26, Author: Matúš Heldi (xheldim00) */
 
 #include <stdio.h>
+#include  <stdlib.h>
 #include <string.h>
 #include "parser.h"
 #include "scanner.h"
@@ -377,42 +378,73 @@ static int parse_expression(void) {
  */
 static int parse_var_def(void) {
   int result;
+  bool is_val = (current_token.type == TOKEN_KW_VAL);
+  char *var_name = NULL;
+  TokenType var_type = TOKEN_NONE;
 
   //Check variable identifier
   result = check_next_token(TOKEN_IDENTIFIER);
   if (result != 0)
     return result;
 
+  var_name = strdup(current_token.value.str_val);
+  if (var_name == NULL)
+    return ERR_INTERNAL;
+
   //Fetch next token to check for optional type or "="
-  if (get_next_token(&current_token) != 0)
+  if (get_next_token(&current_token) != 0) {
+    free(var_name);
     return 1;
+  }
 
   //Optional type [: Type]
   if (current_token.type == TOKEN_COLON) {
-      if (get_next_token(&current_token) != 0)
+      if (get_next_token(&current_token) != 0) {
+        free(var_name);
         return 1;
+      }
 
-      if (!is_type(current_token.type))
+      if (!is_type(current_token.type)) {
+        free(var_name);
         return 2;
+      }
 
-    if (get_next_token(&current_token) != 0)
+      var_type = current_token.type;
+
+    if (get_next_token(&current_token) != 0) {
+      free(var_name);
       return 1;
+    }
   }
 
   //Mandatory "="
-  if (current_token.type != TOKEN_ASSIGN)
+  if (current_token.type != TOKEN_ASSIGN) {
+    free(var_name);
     return 2;
+  }
 
   //Fetch first token of expression
-  if (get_next_token(&current_token) != 0)
+  if (get_next_token(&current_token) != 0) {
+    free(var_name);
     return 1;
+  }
 
   result = parse_expression();
+  if (result != 0) {
+    free(var_name);
+    return result;
+  }
+
+  if (current_token.type != TOKEN_NEWLINE) {
+    free(var_name);
+    return 2;
+  }
+
+  //Semantic registration of variable and redefinition check (Error 4)
+  result = sem_define_var(var_name, is_val, var_type);
+  free(var_name);
   if (result != 0)
     return result;
-
-  if (current_token.type != TOKEN_NEWLINE)
-    return 2;
 
   //Fetch next token for subsequent statements
   if (get_next_token(&current_token) != 0)

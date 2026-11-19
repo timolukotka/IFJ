@@ -47,4 +47,11 @@ int sem_enter_scope(void);
  */
 void sem_exit_scope(void);
 
+/*
+ *Defines a variable (val or var) in the current local scope
+ * - Checks for illegal redefinition in the same scope (returns ERR_SEM_REDEF / 4)
+ * - Stores symbol in the symbol table
+ */
+int sem_define_var(const char *name, bool is_val, TokenType type);
+
 #endif // IFJ_SEMANTICS_H

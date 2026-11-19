@@ -7,6 +7,43 @@
 static sym_table_t symtable;
 static bool symtable_initialized = false;
 
+static sym_data_type_t token_type_to_sym_type(TokenType type) {
+  switch (type) {
+    case TOKEN_TYPE_INT:        return TYPE_INT;
+    case TOKEN_TYPE_DOUBLE:     return TYPE_DOUBLE;
+    case TOKEN_TYPE_STRING:     return TYPE_STRING;
+    case TOKEN_TYPE_UNIT:       return TYPE_UNIT;
+    default:                    return TYPE_INT;
+    }
+}
+
+/*
+ *Defines a variable (val or var) in the current local scope.
+ *Returns ERR_SEM_REDEF (4) if a variable with this name already exists in the same block.
+ */
+int sem_define_var(const char *name, bool is_val, TokenType type) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  //Semantic error 4: redefinition in the same scope
+  if (symtable_search_local (&symtable, name) != NULL) {
+      return ERR_SEM_REDEF;
+    }
+
+  sym_data_t data;
+  data.kind = is_val ? SYMBOL_VAL : SYMBOL_VAR;
+  data.data_type = token_type_to_sym_type(type);
+  data.initialized = true;
+  data.param_cnt = 0;
+
+  if (!symtable_insert_symbol (&symtable, name, data)) {
+    return ERR_INTERNAL;
+  }
+
+  return ERR_OK;
+}
+
 /*
  *Checks whether the @main function signature conforms to IFj26:
  * - Must have 0 parameters (returns ERR_SEM_PARAM / 5 if not)
