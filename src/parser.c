@@ -240,6 +240,21 @@ static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, Block
 
 static int parse_expr_eq(PassMode mode, ExprInfo *out);
 
+static int get_cg_var_alloc(const char *name, char **out_cg_name) {
+  size_t need = strlen(name) + 32;
+  char *buf = malloc(need);
+  if (buf == NULL) {
+    return ERR_INTERNAL;
+  }
+  int rc = sem_get_var_cg_name(name, buf, need);
+  if (rc != ERR_OK) {
+    free(buf);
+    return rc;
+  }
+  *out_cg_name = buf;
+  return ERR_OK;
+}
+
 static int parse_expr_primary(PassMode mode, ExprInfo *out) {
   const Token *tok = ts_cur();
 
@@ -295,12 +310,13 @@ static int parse_expr_primary(PassMode mode, ExprInfo *out) {
     out->is_literal_unit = false;
 
     if (mode == MODE_CODEGEN) {
-      char cg_name[256];
-      rc = sem_get_var_cg_name(name, cg_name, sizeof(cg_name));
+      char *cg_name = NULL;
+      rc = get_cg_var_alloc(name, &cg_name);
       if (rc != ERR_OK) {
         return rc;
       }
       gen_pushs_var("LF", cg_name);
+      free(cg_name);
     }
     return ERR_OK;
   }
@@ -616,13 +632,14 @@ static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_t
           }
           arg_t = sym->data_type;
           if (mode == MODE_CODEGEN) {
-            char cg_name[256];
-            rc = sem_get_var_cg_name(var_name, cg_name, sizeof(cg_name));
+            char *cg_name = NULL;
+            rc = get_cg_var_alloc(var_name, &cg_name);
             if (rc != ERR_OK) {
               free(arg_types);
               return rc;
             }
             gen_pushs_var("LF", cg_name);
+            free(cg_name);
           }
         }
       } else {
@@ -792,12 +809,13 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
       }
 
       if (mode == MODE_CODEGEN) {
-        char cg_name[256];
-        rc = sem_get_var_cg_name(var_name, cg_name, sizeof(cg_name));
+        char *cg_name = NULL;
+        rc = get_cg_var_alloc(var_name, &cg_name);
         if (rc != ERR_OK) {
           return rc;
         }
         codegen_var_define(cg_name);
+        free(cg_name);
       }
     }
     return ERR_OK;
@@ -1022,12 +1040,13 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
           if (sym->data_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
             gen_int2floats();
           }
-          char cg_name[256];
-          rc = sem_get_var_cg_name(var_name, cg_name, sizeof(cg_name));
+          char *cg_name = NULL;
+          rc = get_cg_var_alloc(var_name, &cg_name);
           if (rc != ERR_OK) {
             return rc;
           }
           gen_pops("LF", cg_name);
+          free(cg_name);
         }
       }
       return ERR_OK;
@@ -1594,13 +1613,14 @@ static int run_pass3_codegen(void) {
 
     // Emit parameter moves from LF@%arg<i> to LF@<mangled_param_name>
     for (int p = 0; p < f->param_cnt; p++) {
-      char cg_name[256];
-      rc = sem_get_var_cg_name(f->params[p].name, cg_name, sizeof(cg_name));
+      char *cg_name = NULL;
+      rc = get_cg_var_alloc(f->params[p].name, &cg_name);
       if (rc != ERR_OK) {
         sem_exit_scope();
         return rc;
       }
       codegen_func_param(cg_name, p);
+      free(cg_name);
     }
 
     ts.pos = f->body_start;
