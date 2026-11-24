@@ -16,6 +16,10 @@ CMakeLists.txt
 *.exe
 ifj26
 compiler
+rozdeleni
+test_*
+*.zip
+*.ifjcode
 
 # Debugging files on Mac
 *.dSYM/
