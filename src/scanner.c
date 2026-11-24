@@ -156,21 +156,40 @@ static int skip_block_comment(bool *had_newline)
 }
 
 /**
- * @brief Checks that only horizontal whitespace precedes '\n' or EOF after
- * a multiline block comment. Leaves '\n' or EOF in the stream for the caller.
+ * @brief Checks that only horizontal whitespace and further comments precede
+ * '\n' or EOF after a multiline block comment. Leaves '\n' or EOF in the stream.
  */
 static int expect_eol_after_multiline_comment(void)
 {
-    int c;
-    while ((c = next_char()) == ' ' || c == '\t' || c == '\r') {
-        // Only horizontal whitespace is allowed before EOL
-    }
-    if (c == '\n' || c == EOF) {
+    for (;;) {
+        int c = next_char();
+        if (c == ' ' || c == '\t' || c == '\r') {
+            continue;
+        }
+        if (c == '\n' || c == EOF) {
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        }
+        if (c == '/') {
+            int next = next_char();
+            if (next == '/') {
+                skip_line_comment();
+                continue;
+            }
+            if (next == '*') {
+                int err = skip_block_comment(NULL);
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
+                continue;
+            }
+            unget_char(next);
+            unget_char(c);
+            return LEXICAL_ERROR;
+        }
         unget_char(c);
-        return SCANNER_SUCCESS;
+        return LEXICAL_ERROR;
     }
-    unget_char(c);
-    return LEXICAL_ERROR;
 }
 
 /**
@@ -517,8 +536,10 @@ static int read_digit_run(DynamicString *ds)
 
         c = next_char();
         if (c == '_') {
-            // '_' must be followed by another digit
-            c = next_char();
+            // One or more '_' characters must be followed by a digit
+            while (c == '_') {
+                c = next_char();
+            }
             if (!is_digit(c)) {
                 unget_char(c);
                 return LEXICAL_ERROR;
@@ -632,8 +653,8 @@ static int scan_number(Token *token, int first, int line, int column)
         c = next_char();
     }
 
-    // A number must not run directly into an identifier (e.g. "12abc", "1_")
-    if (is_ident_char(c)) {
+    // A number must not run directly into an identifier or another dot (e.g. "12abc", "1.2.3", "2e0.01")
+    if (is_ident_char(c) || c == '.') {
         ds_free(&ds);
         return LEXICAL_ERROR;
     }
