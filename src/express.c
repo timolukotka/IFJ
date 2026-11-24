@@ -562,6 +562,14 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
             break;
         }
 
+        // Reject binary operators where an operand or unary '-' is expected
+        if (expect_operand &&
+            (in_sym == PREC_MUL_DIV || in_sym == PREC_ADD_SUB ||
+             in_sym == PREC_REL || in_sym == PREC_EQ)) {
+            err = EXPR_ERR_SYNTAX;
+            break;
+        }
+
         PrecAction action = prec_table[top_sym][in_sym];
 
         if (action == ACT_DONE) {

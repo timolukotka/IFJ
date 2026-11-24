@@ -219,6 +219,33 @@ static void test_comments(void)
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
 
+    // Chained multiline block comments at start of line
+    setup_scanner_input("/* a\n b */   /* c\n d */\n-");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
+    // Mid-line chained multiline block comments
+    setup_scanner_input("+ /* a\n b */ /* c\n d */\n-");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
+    // Multiline block comment followed by trailing line comment
+    setup_scanner_input("+ /* a\n b */ // trailing\n-");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
+    // Chained block comment followed by a token on the same line -> lexical error (1)
+    setup_scanner_input("/* a\n b */ /* c */ -");
+    assert(get_next_token(&tok) == 1);
+
+    // Unclosed chained block comment -> lexical error (1)
+    setup_scanner_input("/* a\n b */ /* unclosed");
+    assert(get_next_token(&tok) == 1);
+
     printf("[PASS] test_comments\n");
 }
 
@@ -397,7 +424,9 @@ static void test_numbers(void)
         "42L",      // unsupported integer suffix
         "1.5f",     // unsupported float suffix
         "1.5F",     // unsupported float suffix
-        "12abc"     // number running directly into identifier
+        "12abc",    // number running directly into identifier
+        "1.2.3",    // second decimal point
+        "2e0.01"    // dot in exponent
     };
 
     size_t bad_count = sizeof(bad_numbers) / sizeof(bad_numbers[0]);

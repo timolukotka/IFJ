@@ -340,7 +340,12 @@ static void test_syntax_errors(void)
         "1 2\n",           // missing operator between literals
         "(1 + 2) (3)\n",   // missing operator between parenthesized groups
         "1 < 2 < 3\n",     // chained relational operators
-        "1 == 2 == 3\n"    // chained equality operators
+        "1 == 2 == 3\n",   // chained equality operators
+        "* undef\n",       // leading '*' before undefined identifier -> 2, not 3
+        "+ undef\n",       // leading '+' before undefined identifier -> 2, not 3
+        "1 + * undef\n",   // consecutive binary operators before undefined identifier -> 2, not 3
+        "1 < * undef\n",   // relational followed by binary operator -> 2, not 3
+        "(* undef)\n"      // '(' followed by binary operator -> 2, not 3
     };
 
     size_t count = sizeof(bad_syntax) / sizeof(bad_syntax[0]);
