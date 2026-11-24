@@ -21,6 +21,7 @@
 typedef struct elem
 {
     bst_node_t *tree;
+    int scope_id;
     struct elem *next;
 } elem_t;
 
@@ -33,6 +34,7 @@ typedef struct scope_stack
 typedef struct
 {
     scope_stack_t *current_levels;   // Stack of the BST tree for local scope (bottom = global scope, top = innermost local scope
+    int next_scope_id;
 } sym_table_t;
 
 /*
@@ -117,4 +119,3 @@ sym_data_t* symtable_search_local(sym_table_t *symtable, const char *key);
 void symtable_delete_table(sym_table_t *symtable);
 
 #endif
-

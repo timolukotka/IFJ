@@ -1,8 +1,8 @@
 /**
-* @file bst.h
- * @brief Handler of the AVL tree (Weigth-Balanced Binary Search Tree)
- * Project: IFJ26 Compiler
- * @author <Timotej Vojtas> <xvojtat00>
+- @file bst.h
+- @brief Handler of the AVL tree (Weigth-Balanced Binary Search Tree)
+- Project: IFJ26 Compiler
+- @author <Timotej Vojtas> <xvojtat00>
  */
 
 
@@ -14,7 +14,7 @@
 
 /*
  *==========================================================================
- *  1. DATA TYPES AND STRUCTURES
+-  1. DATA TYPES AND STRUCTURES
  *==========================================================================
  */
 
@@ -45,6 +45,7 @@ typedef struct
     sym_data_type_t data_type;
     bool initialized; // Check for whether variable has value
     int param_cnt;    // Number of parameters of a function
+    int scope_id;
 } sym_data_t;
 
 typedef struct bst_node
@@ -58,50 +59,49 @@ typedef struct bst_node
 
 /*
  *==========================================================================
- *  2. FUNCTION PROTOTYPES (INTERFACE FOR SYMTABLE)
+-  2. FUNCTION PROTOTYPES (INTERFACE FOR SYMTABLE)
  *==========================================================================
  */
 
 
 /**
- * @brief Creates a new node (tree).
+- @brief Creates a new node (tree).
  *
- * @param key Name/key of the symbol.
- * @param data Data of the symbol.
- * @return Pointer to the new node (tree), or NULL in case malloc fails.
+- @param key Name/key of the symbol.
+- @param data Data of the symbol.
+- @return Pointer to the new node (tree), or NULL in case malloc fails.
  */
 bst_node_t *create_node(bst_key_t key, sym_data_t data);
 
 
 /**
- * @brief Inserts a new node using key and data to a tree from the root.
+- @brief Inserts a new node using key and data to a tree from the root.
  *
- * Updates key data if key already exists in a node in the tree.
+- Updates key data if key already exists in a node in the tree.
  *
- * @param root Root of the tree.
- * @param key Name/key of the symbol.
- * @param data Data of the symbol.
- * @return Pointer to the updated tree root, or NULL in failure.
+- @param root Root of the tree.
+- @param key Name/key of the symbol.
+- @param data Data of the symbol.
+- @return Pointer to the updated tree root, or NULL in failure.
  */
 bst_node_t *insert_node(bst_node_t *root, bst_key_t key, sym_data_t data);
 
 
 /**
- * @brief Safely searches for a node with the given key as its key.
+- @brief Safely searches for a node with the given key as its key.
  *
- * @param root Root of the tree.
- * @param key Key to search for.
- * @return Pointer to the found node, or NULL if key is not found within the tree from the root.
+- @param root Root of the tree.
+- @param key Key to search for.
+- @return Pointer to the found node, or NULL if key is not found within the tree from the root.
  */
 bst_node_t *search_tree(bst_node_t *root, bst_key_t key);
 
 
 /**
- * @brief Deletes the whole tree from under the root (including the root).
+- @brief Deletes the whole tree from under the root (including the root).
  *
- * @param root Root of the tree to delete.
+- @param root Root of the tree to delete.
  */
 void bst_delete_tree(bst_node_t *root);
 
 #endif
-
