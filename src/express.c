@@ -238,11 +238,64 @@ static bool is_numeric(sym_data_type_t type)
 /**
  * @brief Resolves a literal or identifier token to its static data type.
  */
+/**
+ * @brief Unified token source supporting either the scanner stream or a token array.
+ */
+typedef struct {
+    bool is_stream;
+    Token *lookahead;
+    const Token *tokens;
+    size_t token_count;
+    size_t *pos;
+} ExprSource;
+
+static const Token expr_synthetic_eof = {
+    .type = TOKEN_EOF,
+    .value = { .int_val = 0 },
+    .line = 0,
+    .column = 0
+};
+
+/**
+ * @brief Returns the current lookahead token without advancing the source.
+ */
+static const Token *expr_source_current(const ExprSource *src)
+{
+    if (src->is_stream) {
+        return src->lookahead;
+    }
+    if (*src->pos >= src->token_count) {
+        return &expr_synthetic_eof;
+    }
+    return &src->tokens[*src->pos];
+}
+
+/**
+ * @brief Consumes the current lookahead token and advances to the next token.
+ */
+static int expr_source_advance(ExprSource *src)
+{
+    if (!src->is_stream) {
+        if (*src->pos < src->token_count) {
+            (*src->pos)++;
+        }
+        return EXPR_SUCCESS;
+    }
+    token_free(src->lookahead);
+    return get_next_token(src->lookahead);
+}
+
+/**
+ * @brief Resolves type, constness, and symbol scope ID for an operand token.
+ */
 static int resolve_operand_token(const Token *tok,
                                  sym_table_t *symtable,
+                                 bool check_types,
                                  sym_data_type_t *out_type,
-                                 bool *out_is_const)
+                                 bool *out_is_const,
+                                 int *out_scope_id)
 {
+    *out_scope_id = 0;
     switch (tok->type) {
         case TOKEN_LIT_INT:
             *out_type = TYPE_INT;
@@ -257,7 +310,15 @@ static int resolve_operand_token(const Token *tok,
             *out_is_const = true;
             return EXPR_SUCCESS;
         case TOKEN_IDENTIFIER: {
-            if (symtable == NULL || tok->value.str_val == NULL) {
+            if (tok->value.str_val == NULL) {
+                return EXPR_ERR_INTERNAL;
+            }
+            if (!check_types) {
+                *out_type = TYPE_UNIT;
+                *out_is_const = false;
+                return EXPR_SUCCESS;
+            }
+            if (symtable == NULL) {
                 return EXPR_ERR_INTERNAL;
             }
             sym_data_t *sym = symtable_search(symtable, tok->value.str_val);
@@ -269,6 +330,7 @@ static int resolve_operand_token(const Token *tok,
             }
             *out_type = sym->data_type;
             *out_is_const = false;
+            *out_scope_id = sym->scope_id;
             return EXPR_SUCCESS;
         }
         default:
@@ -353,23 +415,41 @@ static int check_binary_type(TokenType op,
     }
 }
 
-static void emit_push_operand(const Token *tok)
+/**
+ * @brief Emits an IFJcode26 push instruction for an operand token.
+ */
+static int emit_push_operand(const Token *tok, int scope_id)
 {
     switch (tok->type) {
         case TOKEN_LIT_INT:
             gen_pushs_int((long long)tok->value.int_val);
-            break;
+            return EXPR_SUCCESS;
         case TOKEN_LIT_DOUBLE:
             gen_pushs_float(tok->value.double_val);
-            break;
+            return EXPR_SUCCESS;
         case TOKEN_LIT_STRING:
             gen_pushs_string(tok->value.str_val);
-            break;
-        case TOKEN_IDENTIFIER:
-            gen_pushs_var(EXPR_VAR_FRAME, tok->value.str_val);
-            break;
+            return EXPR_SUCCESS;
+        case TOKEN_IDENTIFIER: {
+            char stack_buf[256];
+            size_t needed = strlen(tok->value.str_val) + 32;
+            if (needed <= sizeof(stack_buf)) {
+                codegen_var_name(stack_buf, sizeof(stack_buf),
+                                 tok->value.str_val, scope_id);
+                gen_pushs_var(EXPR_VAR_FRAME, stack_buf);
+            } else {
+                char *heap_buf = malloc(needed);
+                if (heap_buf == NULL) {
+                    return EXPR_ERR_INTERNAL;
+                }
+                codegen_var_name(heap_buf, needed, tok->value.str_val, scope_id);
+                gen_pushs_var(EXPR_VAR_FRAME, heap_buf);
+                free(heap_buf);
+            }
+            return EXPR_SUCCESS;
+        }
         default:
-            break;
+            return EXPR_SUCCESS;
     }
 }
 
@@ -454,7 +534,10 @@ static void emit_binary_op(TokenType op,
  * @brief Reduces the top-most handle (above the nearest ITEM_HANDLE marker)
  * into a single ITEM_EXPR node with checked type metadata.
  */
-static int reduce_handle(ExprStack *stack)
+/**
+ * @brief Reduces the top handle on the precedence stack according to expression grammar rules.
+ */
+static int reduce_handle(ExprStack *stack, bool check_types, bool emit_code)
 {
     int handle_idx = -1;
     for (int i = (int)stack->size - 1; i >= 0; i--) {
@@ -485,17 +568,25 @@ static int reduce_handle(ExprStack *stack)
         // E -> ()
         reduced.data_type = TYPE_UNIT;
         reduced.is_constant = true;
-        codegen_push_unit();
+        if (emit_code) {
+            codegen_push_unit();
+        }
     } else if (rhs_len == 2 &&
                rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_UNARY_MINUS &&
                rhs[1].kind == ITEM_EXPR) {
         // E -> - E
-        int err = check_unary_type(rhs[0].tok_type, rhs[1].data_type, &reduced.data_type);
-        if (err != EXPR_SUCCESS) {
-            return err;
+        if (check_types) {
+            int err = check_unary_type(rhs[0].tok_type, rhs[1].data_type, &reduced.data_type);
+            if (err != EXPR_SUCCESS) {
+                return err;
+            }
+        } else {
+            reduced.data_type = rhs[1].data_type;
         }
         reduced.is_constant = rhs[1].is_constant;
-        emit_unary_op(rhs[0].tok_type, reduced.data_type);
+        if (emit_code) {
+            emit_unary_op(rhs[0].tok_type, reduced.data_type);
+        }
     } else if (rhs_len == 3 &&
                rhs[0].kind == ITEM_TERMINAL && rhs[0].prec == PREC_LPAREN &&
                rhs[1].kind == ITEM_EXPR &&
@@ -510,18 +601,24 @@ static int reduce_handle(ExprStack *stack)
                 rhs[1].prec == PREC_REL || rhs[1].prec == PREC_EQ) &&
                rhs[2].kind == ITEM_EXPR) {
         // E -> E op E
-        int err = check_binary_type(rhs[1].tok_type,
-                                    rhs[0].data_type,
-                                    rhs[2].data_type,
-                                    &reduced.data_type);
-        if (err != EXPR_SUCCESS) {
-            return err;
+        if (check_types) {
+            int err = check_binary_type(rhs[1].tok_type,
+                                        rhs[0].data_type,
+                                        rhs[2].data_type,
+                                        &reduced.data_type);
+            if (err != EXPR_SUCCESS) {
+                return err;
+            }
+        } else {
+            reduced.data_type = TYPE_UNIT;
         }
         reduced.is_constant = rhs[0].is_constant && rhs[2].is_constant;
-        emit_binary_op(rhs[1].tok_type,
-                       rhs[0].data_type,
-                       rhs[2].data_type,
-                       reduced.data_type);
+        if (emit_code) {
+            emit_binary_op(rhs[1].tok_type,
+                           rhs[0].data_type,
+                           rhs[2].data_type,
+                           reduced.data_type);
+        }
     } else {
         return EXPR_ERR_SYNTAX;
     }
@@ -530,9 +627,19 @@ static int reduce_handle(ExprStack *stack)
     return stack_push(stack, reduced);
 }
 
-int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result)
+/**
+ * @brief Shared operator-precedence parser core over an abstract token source.
+ */
+static int parse_expression_core(ExprSource *src,
+                                 sym_table_t *symtable,
+                                 bool check_types,
+                                 bool emit_code,
+                                 ExprResult *result)
 {
-    if (lookahead == NULL || result == NULL) {
+    if (src == NULL || result == NULL || (emit_code && !check_types)) {
+        return EXPR_ERR_INTERNAL;
+    }
+    if (src->is_stream && src->lookahead == NULL) {
         return EXPR_ERR_INTERNAL;
     }
 
@@ -552,9 +659,10 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
             break;
         }
 
+        const Token *cur = expr_source_current(src);
         PrecSymbol top_sym = stack.items[top_idx].prec;
         PrecSymbol in_sym = token_to_prec_symbol(
-            lookahead->type, expect_operand, open_parens);
+            cur->type, expect_operand, open_parens);
 
         // Reject adjacent operands or parenthesized groups without an operator
         if (!expect_operand && (in_sym == PREC_OPERAND || in_sym == PREC_LPAREN)) {
@@ -589,7 +697,7 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
         }
 
         if (action == ACT_REDUCE) {
-            err = reduce_handle(&stack);
+            err = reduce_handle(&stack, check_types, emit_code);
             if (err != EXPR_SUCCESS) {
                 break;
             }
@@ -606,14 +714,21 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
         sym_data_type_t op_type = TYPE_UNIT;
         bool op_const = false;
         if (in_sym == PREC_OPERAND) {
-            err = resolve_operand_token(lookahead, symtable, &op_type, &op_const);
+            int scope_id = 0;
+            err = resolve_operand_token(cur, symtable, check_types,
+                                        &op_type, &op_const, &scope_id);
             if (err != EXPR_SUCCESS) {
                 break;
             }
-            emit_push_operand(lookahead);
+            if (emit_code) {
+                err = emit_push_operand(cur, scope_id);
+                if (err != EXPR_SUCCESS) {
+                    break;
+                }
+            }
         }
 
-        ExprStackItem shifted = { ITEM_TERMINAL, in_sym, lookahead->type, op_type, op_const };
+        ExprStackItem shifted = { ITEM_TERMINAL, in_sym, cur->type, op_type, op_const };
         err = stack_push(&stack, shifted);
         if (err != EXPR_SUCCESS) {
             break;
@@ -631,8 +746,7 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
             expect_operand = true;
         }
 
-        token_free(lookahead);
-        err = get_next_token(lookahead);
+        err = expr_source_advance(src);
         if (err != EXPR_SUCCESS) {
             break;
         }
@@ -640,5 +754,47 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
 
     stack_free(&stack);
     return err;
+}
+
+int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result)
+{
+    if (lookahead == NULL || result == NULL) {
+        return EXPR_ERR_INTERNAL;
+    }
+
+    ExprSource src = {
+        .is_stream = true,
+        .lookahead = lookahead,
+        .tokens = NULL,
+        .token_count = 0,
+        .pos = NULL
+    };
+    return parse_expression_core(&src, symtable, true, true, result);
+}
+
+int parse_expression_tokens(const Token *tokens,
+                            size_t token_count,
+                            size_t *pos,
+                            sym_table_t *symtable,
+                            bool emit_code,
+                            ExprResult *result)
+{
+    if (tokens == NULL || pos == NULL || result == NULL) {
+        return EXPR_ERR_INTERNAL;
+    }
+
+    bool check_types = (symtable != NULL);
+    if (emit_code && !check_types) {
+        return EXPR_ERR_INTERNAL;
+    }
+
+    ExprSource src = {
+        .is_stream = false,
+        .lookahead = NULL,
+        .tokens = tokens,
+        .token_count = token_count,
+        .pos = pos
+    };
+    return parse_expression_core(&src, symtable, check_types, emit_code, result);
 }
 
