@@ -19,6 +19,7 @@ static bool push(scope_stack_t *s, bst_node_t *tree)
     if (new_elem_ptr == NULL) return false;
 
     new_elem_ptr->tree = tree;
+    new_elem_ptr->scope_id = 0;
     new_elem_ptr->next = s->top;
     s->top = new_elem_ptr;
     return true;
@@ -47,6 +48,7 @@ bool init_symtable(sym_table_t *table)
     if (table->current_levels == NULL) return false;
 
     init_stack(table->current_levels);
+    table->next_scope_id = 0;
 
     // Pushing the empty avl tree to the top of the stack
     if (!push(table->current_levels, NULL))
@@ -55,6 +57,8 @@ bool init_symtable(sym_table_t *table)
         table->current_levels = NULL;
         return false;
     }
+
+    table->current_levels->top->scope_id = 0;
 
     return true;
 }
@@ -69,6 +73,9 @@ bool symtable_enter_scope(sym_table_t *table)
     {
         return false;
     }
+
+    table->next_scope_id++;
+    table->current_levels->top->scope_id = table->next_scope_id;
 
     return true;
 }
@@ -88,6 +95,8 @@ bool symtable_insert_symbol(sym_table_t *symtable, const char *key, sym_data_t d
     if (symtable == NULL) return false;
     if (symtable->current_levels == NULL) return false;
     if (is_empty(symtable->current_levels)) return false;
+
+    data.scope_id = symtable->current_levels->top->scope_id;
 
     bst_node_t *updated_tree = insert_node(top(symtable->current_levels), key, data);
     if (updated_tree == NULL) return false;
@@ -144,5 +153,5 @@ void symtable_delete_table(sym_table_t *symtable)
         free(symtable->current_levels);
         symtable->current_levels = NULL;
     }
+    symtable->next_scope_id = 0;
 }
-
