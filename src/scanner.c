@@ -517,8 +517,10 @@ static int read_digit_run(DynamicString *ds)
 
         c = next_char();
         if (c == '_') {
-            // '_' must be followed by another digit
-            c = next_char();
+            // One or more '_' characters must be followed by a digit
+            while (c == '_') {
+                c = next_char();
+            }
             if (!is_digit(c)) {
                 unget_char(c);
                 return LEXICAL_ERROR;

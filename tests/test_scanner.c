@@ -374,12 +374,18 @@ static void test_numbers(void)
 
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
 
+    // Consecutive underscores strictly between digits
+    setup_scanner_input("1___2 1.2__3 1e0__3");
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_INT && tok.value.int_val == 12);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 1.23) < 1e-9);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LIT_DOUBLE && fabs(tok.value.double_val - 1000.0) < 1e-9);
+    assert(get_next_token(&tok) == 0 && tok.type == TOKEN_EOF);
+
     // Invalid number formats -> all must return lexical error (1)
     const char *bad_numbers[] = {
         "05",       // leading zero on non-zero integer
         "0_0",      // leading zero with underscore
         "100_",     // trailing underscore
-        "1__0",     // consecutive underscores
         "1.",       // dot with no fractional digits
         "1_.0",     // underscore before dot
         "1._0",     // underscore after dot
