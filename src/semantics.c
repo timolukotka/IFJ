@@ -48,22 +48,6 @@ static func_meta_t *func_table = NULL;
 static int func_count = 0;
 static int func_capacity = 0;
 
-// Auxiliary scope ID stack and variable codegen name mapping
-static int *scope_stack = NULL;
-static int scope_depth = 0;
-static int scope_capacity = 0;
-static int next_scope_id = 1;
-
-typedef struct {
-  char *raw_name;
-  char *cg_name;
-  int scope_depth;
-} var_cg_entry_t;
-
-static var_cg_entry_t *var_cg_list = NULL;
-static int var_cg_count = 0;
-static int var_cg_capacity = 0;
-
 static func_meta_t *find_func_meta(const char *name) {
   if (name == NULL) {
     return NULL;
@@ -120,33 +104,6 @@ static int add_func_meta(const char *name, bool is_builtin, bool is_main,
   return ERR_OK;
 }
 
-static int register_var_cg_name(const char *raw_name) {
-  int sc_id = sem_current_scope_id();
-  char buf[256];
-  codegen_var_name(buf, sizeof(buf), raw_name, sc_id);
-
-  if (var_cg_count >= var_cg_capacity) {
-    int new_cap = var_cg_capacity == 0 ? 32 : var_cg_capacity * 2;
-    var_cg_entry_t *new_arr = realloc(var_cg_list, sizeof(var_cg_entry_t) * new_cap);
-    if (new_arr == NULL) {
-      return ERR_INTERNAL;
-    }
-    var_cg_list = new_arr;
-    var_cg_capacity = new_cap;
-  }
-
-  var_cg_list[var_cg_count].raw_name = strdup(raw_name);
-  var_cg_list[var_cg_count].cg_name = strdup(buf);
-  if (var_cg_list[var_cg_count].raw_name == NULL || var_cg_list[var_cg_count].cg_name == NULL) {
-    free(var_cg_list[var_cg_count].raw_name);
-    free(var_cg_list[var_cg_count].cg_name);
-    return ERR_INTERNAL;
-  }
-  var_cg_list[var_cg_count].scope_depth = scope_depth;
-  var_cg_count++;
-  return ERR_OK;
-}
-
 sym_data_type_t sem_token_to_sym_type(TokenType type) {
   switch (type) {
     case TOKEN_TYPE_INT:    return TYPE_INT;
@@ -171,7 +128,7 @@ int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
     return ERR_SEM_REDEF;
   }
 
-  sym_data_t data;
+  sym_data_t data = {0};
   data.kind = is_val ? SYMBOL_VAL : SYMBOL_VAR;
   data.data_type = type;
   data.initialized = true;
@@ -181,7 +138,7 @@ int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
     return ERR_INTERNAL;
   }
 
-  return register_var_cg_name(name);
+  return ERR_OK;
 }
 
 int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size) {
@@ -197,14 +154,7 @@ int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size) {
     return ERR_SEM_TYPE;
   }
 
-  for (int i = var_cg_count - 1; i >= 0; i--) {
-    if (strcmp(var_cg_list[i].raw_name, name) == 0) {
-      snprintf(out_buf, buf_size, "%s", var_cg_list[i].cg_name);
-      return ERR_OK;
-    }
-  }
-
-  snprintf(out_buf, buf_size, "%s", name);
+  codegen_var_name(out_buf, buf_size, name, sym->scope_id);
   return ERR_OK;
 }
 
@@ -223,7 +173,7 @@ int sem_check_main(int param_count, TokenType return_type) {
 static int register_builtin(const char *name, int param_count,
                             const sym_data_type_t *param_types,
                             bool is_any_param, sym_data_type_t ret_type) {
-  sym_data_t data;
+  sym_data_t data = {0};
   data.kind = SYMBOL_FUNC;
   data.data_type = ret_type;
   data.initialized = true;
@@ -241,16 +191,6 @@ int sem_init(void) {
     return ERR_INTERNAL;
   }
   symtable_initialized = true;
-
-  // Push global scope id (0)
-  scope_stack = malloc(sizeof(int) * 8);
-  if (scope_stack == NULL) {
-    return ERR_INTERNAL;
-  }
-  scope_capacity = 8;
-  scope_depth = 1;
-  scope_stack[0] = 0;
-  next_scope_id = 1;
 
   sym_data_type_t any_p[1] = { TYPE_UNIT };
   sym_data_type_t dbl_p[1] = { TYPE_DOUBLE };
@@ -309,21 +249,6 @@ void sem_cleanup(void) {
   func_count = 0;
   func_capacity = 0;
 
-  for (int i = 0; i < var_cg_count; i++) {
-    free(var_cg_list[i].raw_name);
-    free(var_cg_list[i].cg_name);
-  }
-  free(var_cg_list);
-  var_cg_list = NULL;
-  var_cg_count = 0;
-  var_cg_capacity = 0;
-
-  free(scope_stack);
-  scope_stack = NULL;
-  scope_depth = 0;
-  scope_capacity = 0;
-  next_scope_id = 1;
-
   sem_clear_params();
 }
 
@@ -331,38 +256,19 @@ int sem_enter_scope(void) {
   if (!symtable_enter_scope(&symtable)) {
     return ERR_INTERNAL;
   }
-
-  if (scope_depth >= scope_capacity) {
-    int new_cap = scope_capacity == 0 ? 8 : scope_capacity * 2;
-    int *new_arr = realloc(scope_stack, sizeof(int) * new_cap);
-    if (new_arr == NULL) {
-      return ERR_INTERNAL;
-    }
-    scope_stack = new_arr;
-    scope_capacity = new_cap;
-  }
-
-  scope_stack[scope_depth++] = next_scope_id++;
   return ERR_OK;
 }
 
 void sem_exit_scope(void) {
-  while (var_cg_count > 0 && var_cg_list[var_cg_count - 1].scope_depth == scope_depth) {
-    var_cg_count--;
-    free(var_cg_list[var_cg_count].raw_name);
-    free(var_cg_list[var_cg_count].cg_name);
-  }
-  if (scope_depth > 1) {
-    scope_depth--;
-  }
   symtable_exit_scope(&symtable);
 }
 
 int sem_current_scope_id(void) {
-  if (scope_depth <= 0 || scope_stack == NULL) {
+  if (!symtable_initialized || symtable.current_levels == NULL ||
+      symtable.current_levels->top == NULL) {
     return 0;
   }
-  return scope_stack[scope_depth - 1];
+  return symtable.current_levels->top->scope_id;
 }
 
 int sem_check_assignment(const char *name) {
@@ -448,16 +354,13 @@ const char *sem_get_pending_param_name(int index) {
 
 int sem_push_params_to_scope(void) {
   for (int i = 0; i < pending_param_count; i++) {
-    sym_data_t data;
+    sym_data_t data = {0};
     data.kind = SYMBOL_VAL; // Formal parameters are immutable
     data.data_type = sem_token_to_sym_type(pending_params[i].type);
     data.initialized = true;
     data.param_cnt = 0;
 
     if (!symtable_insert_symbol(&symtable, pending_params[i].name, data)) {
-      return ERR_INTERNAL;
-    }
-    if (register_var_cg_name(pending_params[i].name) != ERR_OK) {
       return ERR_INTERNAL;
     }
   }
@@ -477,7 +380,7 @@ int sem_define_func_full(const char *name, bool is_main, bool has_explicit_ret, 
 
   sym_data_type_t resolved_ret = has_explicit_ret ? sem_token_to_sym_type(ret_type) : TYPE_UNIT;
 
-  sym_data_t data;
+  sym_data_t data = {0};
   data.kind = SYMBOL_FUNC;
   data.data_type = resolved_ret;
   data.initialized = true;
