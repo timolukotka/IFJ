@@ -156,21 +156,40 @@ static int skip_block_comment(bool *had_newline)
 }
 
 /**
- * @brief Checks that only horizontal whitespace precedes '\n' or EOF after
- * a multiline block comment. Leaves '\n' or EOF in the stream for the caller.
+ * @brief Checks that only horizontal whitespace and further comments precede
+ * '\n' or EOF after a multiline block comment. Leaves '\n' or EOF in the stream.
  */
 static int expect_eol_after_multiline_comment(void)
 {
-    int c;
-    while ((c = next_char()) == ' ' || c == '\t' || c == '\r') {
-        // Only horizontal whitespace is allowed before EOL
-    }
-    if (c == '\n' || c == EOF) {
+    for (;;) {
+        int c = next_char();
+        if (c == ' ' || c == '\t' || c == '\r') {
+            continue;
+        }
+        if (c == '\n' || c == EOF) {
+            unget_char(c);
+            return SCANNER_SUCCESS;
+        }
+        if (c == '/') {
+            int next = next_char();
+            if (next == '/') {
+                skip_line_comment();
+                continue;
+            }
+            if (next == '*') {
+                int err = skip_block_comment(NULL);
+                if (err != SCANNER_SUCCESS) {
+                    return err;
+                }
+                continue;
+            }
+            unget_char(next);
+            unget_char(c);
+            return LEXICAL_ERROR;
+        }
         unget_char(c);
-        return SCANNER_SUCCESS;
+        return LEXICAL_ERROR;
     }
-    unget_char(c);
-    return LEXICAL_ERROR;
 }
 
 /**
