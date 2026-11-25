@@ -51,11 +51,6 @@ typedef enum {
 } PassMode;
 
 typedef struct {
-  sym_data_type_t type;
-  bool is_literal_unit;
-} ExprInfo;
-
-typedef struct {
   bool definitely_returns;
   sym_data_type_t implicit_type;
 } BlockInfo;
@@ -209,22 +204,9 @@ static bool is_type_tok(TokenType type) {
          type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT;
 }
 
-static bool is_relop_tok(TokenType type) {
-  return type == TOKEN_LT || type == TOKEN_LTE ||
-         type == TOKEN_GT || type == TOKEN_GTE;
-}
-
-static bool is_eqop_tok(TokenType type) {
-  return type == TOKEN_EQ || type == TOKEN_NEQ;
-}
-
 static bool is_stmt_end(TokenType type) {
   return type == TOKEN_NEWLINE || type == TOKEN_SEMICOLON ||
          type == TOKEN_DEDENT || type == TOKEN_EOF;
-}
-
-static bool is_numeric_type(sym_data_type_t t) {
-  return t == TYPE_INT || t == TYPE_DOUBLE;
 }
 
 /* =========================================================================
@@ -235,10 +217,8 @@ static int infer_function(FuncDecl *f);
 static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out);
 
 /* =========================================================================
- * 5. In-Memory Expression Parser & Code Generator (3 Modes)
+ * 5. Precedence Expression Parser Integration & Variable Allocation Helper
  * ========================================================================= */
-
-static int parse_expr_eq(PassMode mode, ExprInfo *out);
 
 static int get_cg_var_alloc(const char *name, char **out_cg_name) {
   size_t need = strlen(name) + 32;
@@ -255,319 +235,10 @@ static int get_cg_var_alloc(const char *name, char **out_cg_name) {
   return ERR_OK;
 }
 
-static int parse_expr_primary(PassMode mode, ExprInfo *out) {
-  const Token *tok = ts_cur();
-
-  if (tok->type == TOKEN_LIT_INT) {
-    if (mode == MODE_CODEGEN) {
-      gen_pushs_int((long long)tok->value.int_val);
-    }
-    out->type = TYPE_INT;
-    out->is_literal_unit = false;
-    ts_adv();
-    return ERR_OK;
-  }
-
-  if (tok->type == TOKEN_LIT_DOUBLE) {
-    if (mode == MODE_CODEGEN) {
-      gen_pushs_float(tok->value.double_val);
-    }
-    out->type = TYPE_DOUBLE;
-    out->is_literal_unit = false;
-    ts_adv();
-    return ERR_OK;
-  }
-
-  if (tok->type == TOKEN_LIT_STRING) {
-    if (mode == MODE_CODEGEN) {
-      gen_pushs_string(tok->value.str_val);
-    }
-    out->type = TYPE_STRING;
-    out->is_literal_unit = false;
-    ts_adv();
-    return ERR_OK;
-  }
-
-  if (tok->type == TOKEN_IDENTIFIER) {
-    const char *name = tok->value.str_val;
-    ts_adv();
-    if (mode == MODE_SYNTAX) {
-      out->type = TYPE_INT;
-      out->is_literal_unit = false;
-      return ERR_OK;
-    }
-
-    int rc = sem_check_var_use(name);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-
-    sym_data_t *sym = symtable_search(sem_get_symtable(), name);
-    if (sym == NULL) {
-      return ERR_SEM_UNDEF;
-    }
-    out->type = sym->data_type;
-    out->is_literal_unit = false;
-
-    if (mode == MODE_CODEGEN) {
-      char *cg_name = NULL;
-      rc = get_cg_var_alloc(name, &cg_name);
-      if (rc != ERR_OK) {
-        return rc;
-      }
-      gen_pushs_var("LF", cg_name);
-      free(cg_name);
-    }
-    return ERR_OK;
-  }
-
-  if (tok->type == TOKEN_LPAREN) {
-    ts_adv();
-    if (ts_cur()->type == TOKEN_RPAREN) {
-      ts_adv();
-      if (mode == MODE_CODEGEN) {
-        codegen_push_unit();
-      }
-      out->type = TYPE_UNIT;
-      out->is_literal_unit = true;
-      return ERR_OK;
-    }
-
-    int rc = parse_expr_eq(mode, out);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-    if (ts_cur()->type != TOKEN_RPAREN) {
-      return ERR_SYNTAX;
-    }
-    ts_adv();
-    out->is_literal_unit = false;
-    return ERR_OK;
-  }
-
-  return ERR_SYNTAX;
-}
-
-static int parse_expr_unary(PassMode mode, ExprInfo *out) {
-  if (ts_cur()->type == TOKEN_MINUS || ts_cur()->type == TOKEN_PLUS) {
-    TokenType op = ts_cur()->type;
-    ts_adv();
-    int rc = parse_expr_unary(mode, out);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-    if (mode != MODE_SYNTAX) {
-      if (!is_numeric_type(out->type)) {
-        return ERR_SEM_TYPE;
-      }
-      if (mode == MODE_CODEGEN && op == TOKEN_MINUS) {
-        codegen_neg(out->type == TYPE_DOUBLE);
-        if (out->type == TYPE_INT) {
-          codegen_wrap_int();
-        }
-      }
-    }
-    return ERR_OK;
-  }
-  return parse_expr_primary(mode, out);
-}
-
-static int parse_expr_mul(PassMode mode, ExprInfo *out) {
-  int rc = parse_expr_unary(mode, out);
-  if (rc != ERR_OK) {
-    return rc;
-  }
-
-  while (ts_cur()->type == TOKEN_MUL || ts_cur()->type == TOKEN_DIV) {
-    TokenType op = ts_cur()->type;
-    ts_adv();
-
-    ExprInfo rhs;
-    rc = parse_expr_unary(mode, &rhs);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-
-    if (mode != MODE_SYNTAX) {
-      if (!is_numeric_type(out->type) || !is_numeric_type(rhs.type)) {
-        return ERR_SEM_TYPE;
-      }
-
-      sym_data_type_t res_type = (out->type == TYPE_DOUBLE || rhs.type == TYPE_DOUBLE)
-                                     ? TYPE_DOUBLE
-                                     : TYPE_INT;
-      if (mode == MODE_CODEGEN) {
-        if (out->type == TYPE_INT && rhs.type == TYPE_DOUBLE) {
-          codegen_int2float_second();
-        } else if (out->type == TYPE_DOUBLE && rhs.type == TYPE_INT) {
-          gen_int2floats();
-        }
-
-        if (op == TOKEN_MUL) {
-          gen_muls();
-          if (res_type == TYPE_INT) {
-            codegen_wrap_int();
-          }
-        } else {
-          if (res_type == TYPE_INT) {
-            gen_idivs();
-            codegen_wrap_int();
-          } else {
-            gen_divs();
-          }
-        }
-      }
-      out->type = res_type;
-    }
-  }
-  return ERR_OK;
-}
-
-static int parse_expr_add(PassMode mode, ExprInfo *out) {
-  int rc = parse_expr_mul(mode, out);
-  if (rc != ERR_OK) {
-    return rc;
-  }
-
-  while (ts_cur()->type == TOKEN_PLUS || ts_cur()->type == TOKEN_MINUS) {
-    TokenType op = ts_cur()->type;
-    ts_adv();
-
-    ExprInfo rhs;
-    rc = parse_expr_mul(mode, &rhs);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-
-    if (mode != MODE_SYNTAX) {
-      sym_data_type_t res_type;
-      if (op == TOKEN_PLUS && out->type == TYPE_STRING && rhs.type == TYPE_STRING) {
-        res_type = TYPE_STRING;
-        if (mode == MODE_CODEGEN) {
-          codegen_concat_stack();
-        }
-      } else if (is_numeric_type(out->type) && is_numeric_type(rhs.type)) {
-        res_type = (out->type == TYPE_DOUBLE || rhs.type == TYPE_DOUBLE)
-                       ? TYPE_DOUBLE
-                       : TYPE_INT;
-        if (mode == MODE_CODEGEN) {
-          if (out->type == TYPE_INT && rhs.type == TYPE_DOUBLE) {
-            codegen_int2float_second();
-          } else if (out->type == TYPE_DOUBLE && rhs.type == TYPE_INT) {
-            gen_int2floats();
-          }
-
-          if (op == TOKEN_PLUS) {
-            gen_adds();
-          } else {
-            gen_subs();
-          }
-          if (res_type == TYPE_INT) {
-            codegen_wrap_int();
-          }
-        }
-      } else {
-        return ERR_SEM_TYPE;
-      }
-      out->type = res_type;
-    }
-  }
-  return ERR_OK;
-}
-
-static int parse_expr_rel(PassMode mode, ExprInfo *out) {
-  int rc = parse_expr_add(mode, out);
-  if (rc != ERR_OK) {
-    return rc;
-  }
-
-  if (is_relop_tok(ts_cur()->type)) {
-    TokenType op = ts_cur()->type;
-    ts_adv();
-
-    ExprInfo rhs;
-    rc = parse_expr_add(mode, &rhs);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-
-    // Relational operators are non-associative
-    if (is_relop_tok(ts_cur()->type) || is_eqop_tok(ts_cur()->type)) {
-      return ERR_SYNTAX;
-    }
-
-    if (mode != MODE_SYNTAX) {
-      bool ok = (is_numeric_type(out->type) && is_numeric_type(rhs.type)) ||
-                (out->type == TYPE_STRING && rhs.type == TYPE_STRING);
-      if (!ok) {
-        return ERR_SEM_TYPE;
-      }
-      if (mode == MODE_CODEGEN) {
-        if (out->type == TYPE_INT && rhs.type == TYPE_DOUBLE) {
-          codegen_int2float_second();
-        } else if (out->type == TYPE_DOUBLE && rhs.type == TYPE_INT) {
-          gen_int2floats();
-        }
-        switch (op) {
-          case TOKEN_LT:  gen_lts(); break;
-          case TOKEN_GT:  gen_gts(); break;
-          case TOKEN_LTE: codegen_les(); break;
-          case TOKEN_GTE: codegen_ges(); break;
-          default: break;
-        }
-      }
-      out->type = TYPE_BOOL;
-    }
-  }
-  return ERR_OK;
-}
-
-static int parse_expr_eq(PassMode mode, ExprInfo *out) {
-  int rc = parse_expr_rel(mode, out);
-  if (rc != ERR_OK) {
-    return rc;
-  }
-
-  if (is_eqop_tok(ts_cur()->type)) {
-    TokenType op = ts_cur()->type;
-    ts_adv();
-
-    ExprInfo rhs;
-    rc = parse_expr_rel(mode, &rhs);
-    if (rc != ERR_OK) {
-      return rc;
-    }
-
-    // Equality operators are non-associative
-    if (is_relop_tok(ts_cur()->type) || is_eqop_tok(ts_cur()->type)) {
-      return ERR_SYNTAX;
-    }
-
-    if (mode != MODE_SYNTAX) {
-      if (out->type == TYPE_BOOL || rhs.type == TYPE_BOOL) {
-        return ERR_SEM_TYPE;
-      }
-      bool ok = (is_numeric_type(out->type) && is_numeric_type(rhs.type)) ||
-                (out->type == rhs.type);
-      if (!ok) {
-        return ERR_SEM_TYPE;
-      }
-      if (mode == MODE_CODEGEN) {
-        if (out->type == TYPE_INT && rhs.type == TYPE_DOUBLE) {
-          codegen_int2float_second();
-        } else if (out->type == TYPE_DOUBLE && rhs.type == TYPE_INT) {
-          gen_int2floats();
-        }
-        if (op == TOKEN_EQ) {
-          gen_eqs();
-        } else {
-          codegen_neqs();
-        }
-      }
-      out->type = TYPE_BOOL;
-    }
-  }
-  return ERR_OK;
+static int parse_expr(PassMode mode, ExprResult *out) {
+  sym_table_t *st = (mode == MODE_SYNTAX) ? NULL : sem_get_symtable();
+  bool emit = (mode == MODE_CODEGEN);
+  return parse_expression_tokens(ts.items, ts.count, &ts.pos, st, emit, out);
 }
 
 /* =========================================================================
@@ -737,8 +408,8 @@ static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
     ts_adv();
     return parse_and_check_call(mode, fname, out_type);
   }
-  ExprInfo info;
-  int rc = parse_expr_eq(mode, &info);
+  ExprResult info;
+  int rc = parse_expr(mode, &info);
   if (rc != ERR_OK) {
     return rc;
   }
@@ -877,8 +548,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
 
   if (tok->type == TOKEN_KW_IF) {
     ts_adv();
-    ExprInfo cond;
-    int rc = parse_expr_eq(mode, &cond);
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -961,8 +632,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
       codegen_while_start(label_id);
     }
 
-    ExprInfo cond;
-    int rc = parse_expr_eq(mode, &cond);
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -1068,8 +739,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
     }
 
     // Expression starting with identifier
-    ExprInfo info;
-    int rc = parse_expr_eq(mode, &info);
+    ExprResult info;
+    int rc = parse_expr(mode, &info);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -1085,8 +756,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
 
   if (tok->type == TOKEN_LIT_INT || tok->type == TOKEN_LIT_DOUBLE ||
       tok->type == TOKEN_LIT_STRING || tok->type == TOKEN_LPAREN) {
-    ExprInfo info;
-    int rc = parse_expr_eq(mode, &info);
+    ExprResult info;
+    int rc = parse_expr(mode, &info);
     if (rc != ERR_OK) {
       return rc;
     }
