@@ -24,9 +24,20 @@ typedef enum {
 
 typedef struct {
   char *name;
+  TokenType type;
+} ParamDecl;
+
+typedef struct {
+  char *name;
   bool is_main;
   bool has_explicit_ret;
   TokenType ret_tok;
+  ParamDecl *params;
+  int param_cnt;
+  int param_cap;
+  bool is_single_line;
+  size_t body_start;
+  size_t body_end;
 } FuncDecl;
 
 typedef struct {
@@ -34,8 +45,15 @@ typedef struct {
   sym_data_type_t implicit_type;
 } BlockInfo;
 
+typedef struct {
+  FuncDecl *items;
+  int count;
+  int cap;
+} FuncList;
+
 static FuncDecl cur_fn_ctx = { 0 };
 static TokenStream ts = { NULL, 0, 0, 0 };
+static FuncList funcs = { NULL, 0, 0 };
 static Token current_token;
 
 static int ts_append(Token tok) {
@@ -63,6 +81,20 @@ static void ts_free(void) {
   ts.pos = 0;
   current_token.type = TOKEN_NONE;
   current_token.value.str_val = NULL;
+}
+
+static void funcs_free(void) {
+  for (int i = 0; i < funcs.count; i++) {
+    free(funcs.items[i].name);
+    for (int j = 0; j < funcs.items[i].param_cnt; j++) {
+      free(funcs.items[i].params[j].name);
+    }
+    free(funcs.items[i].params);
+  }
+  free(funcs.items);
+  funcs.items = NULL;
+  funcs.count = 0;
+  funcs.cap = 0;
 }
 
 static const Token *ts_cur(void) {
@@ -152,7 +184,7 @@ static int parse_rhs(PassMode mode, sym_data_type_t *out_type);
 /*
  *Checks if the given token represents a valid IFJ26 data type
  */
-static int is_type(TokenType type) {
+static int is_type_tok(TokenType type) {
   return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE || type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
 }
 
@@ -244,7 +276,7 @@ static int parse_params(int *param_count) {
     if (next_token() != 0)
       return 1;
 
-    if (!is_type(current_token.type))
+    if (!is_type_tok(current_token.type))
       return 2;
 
     TokenType param_type = current_token.type;
@@ -301,7 +333,7 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
     TokenType var_tok_type = TOKEN_NONE;
     if (ts_cur()->type == TOKEN_COLON) {
       ts_adv();
-      if (!is_type(ts_cur()->type)) {
+      if (!is_type_tok(ts_cur()->type)) {
         return ERR_SYNTAX;
       }
       has_type = true;
@@ -1041,7 +1073,7 @@ static int parse_function(bool is_main) {
         return 1;
       }
 
-      if (!is_type(current_token.type)) {
+      if (!is_type_tok(current_token.type)) {
         free(func_name);
         return 2;
       }
@@ -1122,6 +1154,32 @@ static int parse_function(bool is_main) {
   return result;
 }
 
+static int parse_prolog_p1(void) {
+  while (ts_cur()->type == TOKEN_NEWLINE) {
+    ts_adv();
+  }
+
+  if (ts_cur()->type != TOKEN_KW_IMPORT) return ERR_SYNTAX;
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_IDENTIFIER || strcmp(ts_cur()->value.str_val, "ifj26") != 0) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_DOT) return ERR_SYNTAX;
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_MUL) return ERR_SYNTAX;
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_EOF) {
+    return ERR_SYNTAX; // Reject ';' or trailing tokens after prolog
+  }
+
+  return ERR_OK;
+}
+
 int parse(void) {
   int result;
   int main_count = 0;
@@ -1132,6 +1190,17 @@ int parse(void) {
     codegen_abort();
     return result;
   }
+
+  result = parse_prolog_p1();
+  if (result != ERR_OK) {
+    funcs_free();
+    ts_free();
+    codegen_abort();
+    return result;
+  }
+
+  ts.pos = 0;
+  current_token = *ts_cur();
 
   if (sem_init() != 0) {
     ts_free();
@@ -1237,6 +1306,7 @@ int parse(void) {
 
   // Clean up semantic analyzer and print the complete generated program to stdout
   sem_cleanup();
+  funcs_free();
   ts_free();
   codegen_program_finish();
   return 0;
