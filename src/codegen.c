@@ -1,15 +1,15 @@
 /**
-* @file codegen.c
-* @brief IFJcode26 code generator (buffered output, built-in functions).
-* @author <Petronela Slaninakova> <xslanip00>
-* project: IFJ26 Compiler
-*/
+ * @file codegen.c
+ * @brief IFJcode26 code generator (buffered output, built-in functions).
+ * @author <Petronela Slaninakova> <xslanip00>
+ * project: IFJ26 Compiler
+ */
 
 #include "codegen.h"
+#include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdbool.h>
-#include <stdarg.h>
 #include <string.h>
 
 // ---------- output buffering ----------
@@ -103,10 +103,10 @@ emit (const char *fmt, ...)
       va_end (ap2);
       exit (99);
     }
-  buf_reserve (cur, (size_t) n);
-  vsnprintf (cur->data + cur->len, (size_t) n + 1, fmt, ap2);
+  buf_reserve (cur, (size_t)n);
+  vsnprintf (cur->data + cur->len, (size_t)n + 1, fmt, ap2);
   va_end (ap2);
-  cur->len += (size_t) n;
+  cur->len += (size_t)n;
 }
 
 /** @brief Forgets the local variables registered for the current function. */
@@ -223,7 +223,7 @@ void
 gen_move_bool (const char *dest_frame, const char *dest_name, bool value)
 {
   emit ("MOVE %s@%s bool@%s\n", dest_frame, dest_name,
-          value ? "true" : "false");
+        value ? "true" : "false");
 }
 
 void
@@ -301,8 +301,8 @@ gen_add_var (const char *dst_frame, const char *dst_name,
              const char *src1_frame, const char *src1_name,
              const char *src2_frame, const char *src2_name)
 {
-  emit ("ADD %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("ADD %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 void
@@ -310,8 +310,8 @@ gen_sub_var (const char *dst_frame, const char *dst_name,
              const char *src1_frame, const char *src1_name,
              const char *src2_frame, const char *src2_name)
 {
-  emit ("SUB %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("SUB %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 void
@@ -319,8 +319,8 @@ gen_mul_var (const char *dst_frame, const char *dst_name,
              const char *src1_frame, const char *src1_name,
              const char *src2_frame, const char *src2_name)
 {
-  emit ("MUL %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("MUL %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 void
@@ -328,8 +328,8 @@ gen_div_var (const char *dst_frame, const char *dst_name,
              const char *src1_frame, const char *src1_name,
              const char *src2_frame, const char *src2_name)
 {
-  emit ("DIV %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("DIV %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 void
@@ -337,8 +337,8 @@ gen_idiv_var (const char *dst_frame, const char *dst_name,
               const char *src1_frame, const char *src1_name,
               const char *src2_frame, const char *src2_name)
 {
-  emit ("IDIV %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("IDIV %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 // stack arithmetic
@@ -375,7 +375,7 @@ gen_lt_var (const char *dst_frame, const char *dst_name,
             const char *src2_frame, const char *src2_name)
 {
   emit ("LT %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -384,7 +384,7 @@ gen_gt_var (const char *dst_frame, const char *dst_name,
             const char *src2_frame, const char *src2_name)
 {
   emit ("GT %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -393,7 +393,7 @@ gen_eq_var (const char *dst_frame, const char *dst_name,
             const char *src2_frame, const char *src2_name)
 {
   emit ("EQ %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -418,8 +418,8 @@ gen_and_var (const char *dst_frame, const char *dst_name,
              const char *src1_frame, const char *src1_name,
              const char *src2_frame, const char *src2_name)
 {
-  emit ("AND %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+  emit ("AND %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
+        src2_frame, src2_name);
 }
 
 void
@@ -428,7 +428,7 @@ gen_or_var (const char *dst_frame, const char *dst_name,
             const char *src2_frame, const char *src2_name)
 {
   emit ("OR %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -482,7 +482,7 @@ gen_stri2int_var (const char *dst_frame, const char *dst_name,
                   const char *src2_frame, const char *src2_name)
 {
   emit ("STRI2INT %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+        src1_name, src2_frame, src2_name);
 }
 
 void
@@ -590,7 +590,7 @@ gen_concat (const char *dst_frame, const char *dst_name,
             const char *src2_frame, const char *src2_name)
 {
   emit ("CONCAT %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+        src1_name, src2_frame, src2_name);
 }
 
 void
@@ -606,7 +606,7 @@ gen_getchar (const char *dst_frame, const char *dst_name,
              const char *src2_frame, const char *src2_name)
 {
   emit ("GETCHAR %s@%s %s@%s %s@%s\n", dst_frame, dst_name, src1_frame,
-          src1_name, src2_frame, src2_name);
+        src1_name, src2_frame, src2_name);
 }
 
 void
@@ -615,7 +615,7 @@ gen_setchar (const char *dst_frame, const char *dst_name,
              const char *src_frame, const char *src_name)
 {
   emit ("SETCHAR %s@%s %s@%s %s@%s\n", dst_frame, dst_name, idx_frame,
-          idx_name, src_frame, src_name);
+        idx_name, src_frame, src_name);
 }
 
 // ------array operations---------
@@ -623,8 +623,7 @@ void
 gen_newarray_var (const char *dst_frame, const char *dst_name,
                   const char *size_frame, const char *size_name)
 {
-  emit ("NEWARRAY %s@%s %s@%s\n", dst_frame, dst_name, size_frame,
-          size_name);
+  emit ("NEWARRAY %s@%s %s@%s\n", dst_frame, dst_name, size_frame, size_name);
 }
 
 void
@@ -639,7 +638,7 @@ gen_arrayget_var (const char *dst_frame, const char *dst_name,
                   const char *idx_frame, const char *idx_name)
 {
   emit ("ARRAYGET %s@%s %s@%s %s@%s\n", dst_frame, dst_name, arr_frame,
-          arr_name, idx_frame, idx_name);
+        arr_name, idx_frame, idx_name);
 }
 
 void
@@ -647,7 +646,7 @@ gen_arrayget_int (const char *dst_frame, const char *dst_name,
                   const char *arr_frame, const char *arr_name, int index)
 {
   emit ("ARRAYGET %s@%s %s@%s int@%d\n", dst_frame, dst_name, arr_frame,
-          arr_name, index);
+        arr_name, index);
 }
 
 void
@@ -656,15 +655,15 @@ gen_arrayset_var (const char *arr_frame, const char *arr_name,
                   const char *src_frame, const char *src_name)
 {
   emit ("ARRAYSET %s@%s %s@%s %s@%s\n", arr_frame, arr_name, idx_frame,
-          idx_name, src_frame, src_name);
+        idx_name, src_frame, src_name);
 }
 
 void
 gen_arrayset_int_idx (const char *arr_frame, const char *arr_name, int index,
                       const char *src_frame, const char *src_name)
 {
-  emit ("ARRAYSET %s@%s int@%d %s@%s\n", arr_frame, arr_name, index,
-          src_frame, src_name);
+  emit ("ARRAYSET %s@%s int@%d %s@%s\n", arr_frame, arr_name, index, src_frame,
+        src_name);
 }
 
 // ---------type operations-------
@@ -713,7 +712,7 @@ gen_jumpifeq_var (const char *label_name, const char *src1_frame,
                   const char *src2_name)
 {
   emit ("JUMPIFEQ %s %s@%s %s@%s\n", label_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -722,7 +721,7 @@ gen_jumpifneq_var (const char *label_name, const char *src1_frame,
                    const char *src2_name)
 {
   emit ("JUMPIFNEQ %s %s@%s %s@%s\n", label_name, src1_frame, src1_name,
-          src2_frame, src2_name);
+        src2_frame, src2_name);
 }
 
 void
@@ -1018,7 +1017,8 @@ codegen_builtins (void)
   gen_defvar ("LF", "%idx");
   gen_strlen ("LF", "%len", "LF", "%arg0");
 
-  // Bounds checks: start < 0 || end < 0 || start > end || start >= len || end > len -> exit 40
+  // Bounds checks: start < 0 || end < 0 || start > end || start >= len || end
+  // > len -> exit 40
   gen_pushs_var ("LF", "%arg1");
   gen_pushs_int (0);
   gen_lts ();
@@ -1278,7 +1278,6 @@ codegen_neqs (void)
   gen_nots ();
 }
 
-
 // ---------- local variables ----------
 
 /**
@@ -1297,7 +1296,7 @@ codegen_declare_var (const char *name)
   if (vars_cnt == vars_cap)
     {
       vars_cap = vars_cap ? vars_cap * 2 : 16;
-      vars = xrealloc (vars, (size_t) vars_cap * sizeof (char *));
+      vars = xrealloc (vars, (size_t)vars_cap * sizeof (char *));
     }
   size_t n = strlen (name) + 1;
   vars[vars_cnt] = xrealloc (NULL, n);

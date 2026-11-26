@@ -1,5 +1,5 @@
 /**
-* @file codegen.h
+ * @file codegen.h
  * @brief Interface of the IFJcode26 code generator.
  * @author Petronela Slaninakova <xslanip00>
  * project: IFJ26 Compiler
