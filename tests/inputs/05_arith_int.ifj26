@@ -1,0 +1,15 @@
+import ifj26.*
+
+@main def main(): Unit =
+  val a = 7
+  val b = 2
+  val sum = a + b * 3
+  val q = a / b
+  val neg = 0 - 7
+  val nq = neg / b
+  print(sum)
+  print("\n")
+  print(q)
+  print("\n")
+  print(nq)
+  print("\n")

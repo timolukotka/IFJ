@@ -7,6 +7,7 @@ __MACOSX/
 .idea/
 cmake-build-*/
 CMakeLists.txt.user
+CMakeLists.txt
 .vscode/
 
 # binaries and object files
@@ -15,6 +16,16 @@ CMakeLists.txt.user
 *.exe
 ifj26
 compiler
+rozdeleni
+test_*
+*.zip
+*.ifjcode
 
 # Debugging files on Mac
 *.dSYM/
+
+!tests/expected_out/*.out
+
+# test runner artifacts
+ic26int
+tests/temp_out.ifjcode26
