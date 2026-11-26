@@ -97,6 +97,15 @@ static void funcs_free(void) {
   funcs.cap = 0;
 }
 
+static FuncDecl *find_func_decl(const char *name) {
+  for (int i = 0; i < funcs.count; i++) {
+    if (strcmp(funcs.items[i].name, name) == 0) {
+      return &funcs.items[i];
+    }
+  }
+  return NULL;
+}
+
 static int add_func_decl(FuncDecl *decl) {
   if (funcs.count >= funcs.cap) {
     int new_cap = funcs.cap == 0 ? 16 : funcs.cap * 2;
@@ -218,6 +227,7 @@ static int parse_expr(PassMode mode, ExprResult *out) {
   return rc;
 }
 
+static int infer_function(FuncDecl *f);
 static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out);
 static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret);
 static int parse_rhs(PassMode mode, sym_data_type_t *out_type);
@@ -843,7 +853,7 @@ static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_t
   }
 
   int rc;
-  if (sem_func_exists(func_name)) {
+  if (sem_func_exists(func_name) || mode == MODE_INFER) {
     rc = sem_check_call_args(func_name, arg_types, arg_cnt);
   } else {
     rc = sem_check_func_call(func_name, arg_cnt);
@@ -851,6 +861,23 @@ static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_t
   free(arg_types);
   if (rc != ERR_OK) {
     return rc;
+  }
+
+  if (mode == MODE_INFER && !sem_func_is_builtin(func_name)) {
+    InferState st = sem_get_func_infer_state(func_name);
+    if (st == INF_VISITING) {
+      return ERR_SEM_TYPE; // Recursion without explicit return type
+    }
+    if (st == INF_UNVISITED) {
+      FuncDecl *target = find_func_decl(func_name);
+      if (target == NULL) {
+        return ERR_INTERNAL;
+      }
+      rc = infer_function(target);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
   }
 
   *out_ret = sem_get_func_ret_type(func_name);
@@ -1384,6 +1411,112 @@ static int run_pass1_syntax(void) {
   return ERR_OK;
 }
 
+static int register_all_headers(void) {
+  int main_count = 0;
+
+  for (int i = 0; i < funcs.count; i++) {
+    FuncDecl *f = &funcs.items[i];
+
+    if (f->is_main) {
+      if (main_count > 0) {
+        return ERR_SEM_REDEF; // Duplicate @main
+      }
+      main_count++;
+      int rc = sem_check_main(f->param_cnt, f->has_explicit_ret ? f->ret_tok : TOKEN_NONE);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+
+    sem_clear_params();
+    for (int p = 0; p < f->param_cnt; p++) {
+      int rc = sem_add_param(f->params[p].name, f->params[p].type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+
+    int rc = sem_define_func_full(f->name, f->is_main, f->has_explicit_ret,
+                                  f->has_explicit_ret ? f->ret_tok : TOKEN_NONE);
+    sem_clear_params();
+    if (rc != ERR_OK) {
+      return rc;
+    }
+  }
+
+  if (main_count == 0) {
+    return ERR_SEM_UNDEF; // Missing @main
+  }
+
+  return ERR_OK;
+}
+
+static int prepare_func_scope(FuncDecl *f) {
+  if (sem_enter_scope() != ERR_OK) {
+    return ERR_INTERNAL;
+  }
+  sem_clear_params();
+  for (int p = 0; p < f->param_cnt; p++) {
+    int rc = sem_add_param(f->params[p].name, f->params[p].type);
+    if (rc != ERR_OK) {
+      sem_clear_params();
+      return rc;
+    }
+  }
+  int rc = sem_push_params_to_scope();
+  if (rc != ERR_OK) {
+    sem_exit_scope();
+    return rc;
+  }
+  return ERR_OK;
+}
+
+static int infer_function(FuncDecl *f) {
+  size_t saved_pos = ts.pos;
+  sem_set_func_infer_state(f->name, INF_VISITING, TYPE_UNIT);
+
+  int rc = prepare_func_scope(f);
+  if (rc != ERR_OK) {
+    ts.pos = saved_pos;
+    return rc;
+  }
+
+  ts.pos = f->body_start;
+  BlockInfo info;
+  if (f->is_single_line) {
+    rc = parse_single_line_body(MODE_INFER, f, &info);
+  } else {
+    rc = parse_block(MODE_INFER, f, true, &info);
+  }
+
+  sem_exit_scope();
+  ts.pos = saved_pos;
+
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  if (f->is_main && info.implicit_type != TYPE_UNIT) {
+    return ERR_SEM_TYPE;
+  }
+
+  sem_set_func_infer_state(f->name, INF_RESOLVED, info.implicit_type);
+  return ERR_OK;
+}
+
+static int run_pass2_inference(void) {
+  for (int i = 0; i < funcs.count; i++) {
+    FuncDecl *f = &funcs.items[i];
+    if (!f->has_explicit_ret && sem_get_func_infer_state(f->name) == INF_UNVISITED) {
+      int rc = infer_function(f);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+  }
+  return ERR_OK;
+}
+
 int parse(void) {
   int result;
   int main_count = 0;
@@ -1407,10 +1540,40 @@ int parse(void) {
   current_token = *ts_cur();
 
   if (sem_init() != 0) {
+    funcs_free();
     ts_free();
     codegen_abort();
     return ERR_INTERNAL;
   }
+
+  result = register_all_headers();
+  if (result != ERR_OK) {
+    sem_cleanup();
+    funcs_free();
+    ts_free();
+    codegen_abort();
+    return result;
+  }
+
+  result = run_pass2_inference();
+  if (result != ERR_OK) {
+    sem_cleanup();
+    funcs_free();
+    ts_free();
+    codegen_abort();
+    return result;
+  }
+
+  // Temporary reset until Pass 3 replaces single-pass loop in Commit 17
+  sem_cleanup();
+  if (sem_init() != 0) {
+    funcs_free();
+    ts_free();
+    codegen_abort();
+    return ERR_INTERNAL;
+  }
+  ts.pos = 0;
+  current_token = *ts_cur();
 
   // Initialize IFJcode26 generation and built-in functions
   codegen_program_start();
