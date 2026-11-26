@@ -97,6 +97,47 @@ static void funcs_free(void) {
   funcs.cap = 0;
 }
 
+static int add_func_decl(FuncDecl *decl) {
+  if (funcs.count >= funcs.cap) {
+    int new_cap = funcs.cap == 0 ? 16 : funcs.cap * 2;
+    FuncDecl *new_items = realloc(funcs.items, sizeof(FuncDecl) * new_cap);
+    if (new_items == NULL) {
+      return ERR_INTERNAL;
+    }
+    funcs.items = new_items;
+    funcs.cap = new_cap;
+  }
+  funcs.items[funcs.count++] = *decl;
+  return ERR_OK;
+}
+
+static int func_add_param(FuncDecl *f, const char *name, TokenType type) {
+  if (f->param_cnt >= f->param_cap) {
+    int new_cap = f->param_cap == 0 ? 8 : f->param_cap * 2;
+    ParamDecl *new_arr = realloc(f->params, sizeof(ParamDecl) * new_cap);
+    if (new_arr == NULL) {
+      return ERR_INTERNAL;
+    }
+    f->params = new_arr;
+    f->param_cap = new_cap;
+  }
+  f->params[f->param_cnt].name = strdup(name);
+  if (f->params[f->param_cnt].name == NULL) {
+    return ERR_INTERNAL;
+  }
+  f->params[f->param_cnt].type = type;
+  f->param_cnt++;
+  return ERR_OK;
+}
+
+static void free_func_decl_temp(FuncDecl *f) {
+  free(f->name);
+  for (int i = 0; i < f->param_cnt; i++) {
+    free(f->params[i].name);
+  }
+  free(f->params);
+}
+
 static const Token *ts_cur(void) {
   if (ts.pos < ts.count) {
     return &ts.items[ts.pos];
@@ -1180,6 +1221,169 @@ static int parse_prolog_p1(void) {
   return ERR_OK;
 }
 
+static int parse_func_p1(bool is_main) {
+  FuncDecl decl;
+  memset(&decl, 0, sizeof(decl));
+  decl.is_main = is_main;
+
+  if (ts_cur()->type != TOKEN_IDENTIFIER) {
+    return ERR_SYNTAX;
+  }
+  decl.name = strdup(ts_cur()->value.str_val);
+  if (decl.name == NULL) {
+    return ERR_INTERNAL;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_LPAREN) {
+    free_func_decl_temp(&decl);
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  // Parameters
+  if (ts_cur()->type != TOKEN_RPAREN) {
+    for (;;) {
+      if (ts_cur()->type != TOKEN_IDENTIFIER) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      const char *pname = ts_cur()->value.str_val;
+      ts_adv();
+
+      if (ts_cur()->type != TOKEN_COLON) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      ts_adv();
+
+      if (!is_type_tok(ts_cur()->type)) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      TokenType ptype = ts_cur()->type;
+      ts_adv();
+
+      if (func_add_param(&decl, pname, ptype) != ERR_OK) {
+        free_func_decl_temp(&decl);
+        return ERR_INTERNAL;
+      }
+
+      if (ts_cur()->type == TOKEN_COMMA) {
+        int comma_line = ts_cur()->line;
+        ts_adv();
+        if (ts_cur()->type == TOKEN_RPAREN) {
+          if (comma_line >= ts_cur()->line) {
+            free_func_decl_temp(&decl);
+            return ERR_SYNTAX;
+          }
+          break;
+        }
+      } else if (ts_cur()->type == TOKEN_RPAREN) {
+        break;
+      } else {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+    }
+  }
+  ts_adv(); // Consume ')'
+
+  // Optional ': Type'
+  if (ts_cur()->type == TOKEN_COLON) {
+    ts_adv();
+    if (!is_type_tok(ts_cur()->type)) {
+      free_func_decl_temp(&decl);
+      return ERR_SYNTAX;
+    }
+    decl.has_explicit_ret = true;
+    decl.ret_tok = ts_cur()->type;
+    ts_adv();
+  }
+
+  if (ts_cur()->type != TOKEN_ASSIGN) {
+    free_func_decl_temp(&decl);
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type == TOKEN_NEWLINE) {
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      free_func_decl_temp(&decl);
+      return ERR_SYNTAX; // Must indent after newline
+    }
+    decl.is_single_line = false;
+    decl.body_start = ts.pos;
+
+    BlockInfo dummy;
+    int rc = parse_block(MODE_SYNTAX, &decl, true, &dummy);
+    if (rc != ERR_OK) {
+      free_func_decl_temp(&decl);
+      return rc;
+    }
+    decl.body_end = ts.pos;
+  } else {
+    decl.is_single_line = true;
+    decl.body_start = ts.pos;
+
+    BlockInfo dummy;
+    int rc = parse_single_line_body(MODE_SYNTAX, &decl, &dummy);
+    if (rc != ERR_OK) {
+      free_func_decl_temp(&decl);
+      return rc;
+    }
+    decl.body_end = ts.pos;
+  }
+
+  if (add_func_decl(&decl) != ERR_OK) {
+    free_func_decl_temp(&decl);
+    return ERR_INTERNAL;
+  }
+  return ERR_OK;
+}
+
+static int run_pass1_syntax(void) {
+  int rc = parse_prolog_p1();
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  while (ts_cur()->type != TOKEN_EOF) {
+    if (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+      continue;
+    }
+
+    if (ts_cur()->type == TOKEN_MAIN_ANNOTATION) {
+      ts_adv();
+      while (ts_cur()->type == TOKEN_NEWLINE) {
+        ts_adv();
+      }
+      if (ts_cur()->type != TOKEN_KW_DEF) {
+        return ERR_SYNTAX;
+      }
+      ts_adv();
+      rc = parse_func_p1(true);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    } else if (ts_cur()->type == TOKEN_KW_DEF) {
+      ts_adv();
+      rc = parse_func_p1(false);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    } else {
+      return ERR_SYNTAX;
+    }
+  }
+
+  return ERR_OK;
+}
+
 int parse(void) {
   int result;
   int main_count = 0;
@@ -1191,7 +1395,7 @@ int parse(void) {
     return result;
   }
 
-  result = parse_prolog_p1();
+  result = run_pass1_syntax();
   if (result != ERR_OK) {
     funcs_free();
     ts_free();
