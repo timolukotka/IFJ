@@ -1,6 +1,7 @@
 /* Project IFJ26, Author: Matus Heldi (xheldim00) */
 
 #include "semantics.h"
+#include "codegen.h"
 #include "symtable.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -109,13 +110,17 @@ sym_data_type_t sem_token_to_sym_type(TokenType type) {
     case TOKEN_TYPE_DOUBLE: return TYPE_DOUBLE;
     case TOKEN_TYPE_STRING: return TYPE_STRING;
     case TOKEN_TYPE_UNIT:   return TYPE_UNIT;
-    default:                return TYPE_INT;
+    default:                return TYPE_UNIT;
   }
 }
 
 int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   if (name == NULL) {
     return ERR_INTERNAL;
+  }
+
+  if (type == TYPE_BOOL) {
+    return ERR_SEM_TYPE;
   }
 
   // Semantic error 4: redefinition in the same scope
@@ -136,13 +141,30 @@ int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   return ERR_OK;
 }
 
+int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size) {
+  if (name == NULL || out_buf == NULL || buf_size == 0) {
+    return ERR_INTERNAL;
+  }
+
+  sym_data_t *sym = symtable_search(&symtable, name);
+  if (sym == NULL) {
+    return ERR_SEM_UNDEF;
+  }
+  if (sym->kind == SYMBOL_FUNC) {
+    return ERR_SEM_TYPE;
+  }
+
+  codegen_var_name(out_buf, buf_size, name, sym->scope_id);
+  return ERR_OK;
+}
+
 int sem_check_main(int param_count, TokenType return_type) {
   if (param_count != 0) {
     return ERR_SEM_PARAM; // Error 5: @main has parameters
   }
 
-  if (return_type != TOKEN_TYPE_UNIT) {
-    return ERR_SEM_TYPE;
+  if (return_type != TOKEN_TYPE_UNIT && return_type != TOKEN_NONE) {
+    return ERR_SEM_TYPE;  // Error 6: @main must return Unit
   }
 
   return ERR_OK;
@@ -241,6 +263,14 @@ void sem_exit_scope(void) {
   symtable_exit_scope(&symtable);
 }
 
+int sem_current_scope_id(void) {
+  if (!symtable_initialized || symtable.current_levels == NULL ||
+      symtable.current_levels->top == NULL) {
+    return 0;
+  }
+  return symtable.current_levels->top->scope_id;
+}
+
 int sem_check_assignment(const char *name) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -249,6 +279,10 @@ int sem_check_assignment(const char *name) {
   sym_data_t *sym = symtable_search(&symtable, name);
   if (sym == NULL) {
     return ERR_SEM_UNDEF; // Error 3: undefined variable
+  }
+
+  if (sym->kind == SYMBOL_FUNC) {
+    return ERR_SEM_UNDEF; // Cannot assign to a function
   }
 
   if (sym->kind == SYMBOL_VAL) {
@@ -266,6 +300,10 @@ int sem_check_var_use(const char *name) {
   sym_data_t *sym = symtable_search(&symtable, name);
   if (sym == NULL) {
     return ERR_SEM_UNDEF; // Error 3: undefined variable
+  }
+
+  if (sym->kind == SYMBOL_FUNC) {
+    return ERR_SEM_TYPE; // Identifier is a function, not a variable
   }
 
   return ERR_OK;
@@ -432,9 +470,14 @@ int sem_check_call_args(const char *name, const sym_data_type_t *arg_types, int 
 
   for (int i = 0; i < arg_count; i++) {
     sym_data_type_t arg_t = arg_types[i];
-    if (meta->is_any_param) {
-      continue; // print / toStr accept any argument type
+    if (arg_t == TYPE_BOOL) {
+      return ERR_SEM_TYPE; // TYPE_BOOL cannot be passed as argument in base IFJ26
     }
+
+    if (meta->is_any_param) {
+      continue; // print / toStr accept Int, Double, String, Unit
+    }
+
     if (sem_check_type_compatibility(meta->param_types[i], arg_t) != ERR_OK) {
       return ERR_SEM_PARAM; // Error 5: incompatible argument type
     }
@@ -508,10 +551,13 @@ sym_table_t *sem_get_symtable(void) {
 }
 
 int sem_check_type_compatibility(sym_data_type_t target, sym_data_type_t expr_type) {
+  if (target == TYPE_BOOL || expr_type == TYPE_BOOL) {
+    return ERR_SEM_TYPE; // Boolean cannot escape conditions
+  }
   if (target == expr_type) {
     return ERR_OK;
   }
-  // Implicit conversion: Int -> Double is allowed in IFJ26
+  // Implicit conversion: Int -> Double
   if (target == TYPE_DOUBLE && expr_type == TYPE_INT) {
     return ERR_OK;
   }

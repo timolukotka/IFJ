@@ -32,7 +32,7 @@ typedef enum {
 /*
  * Checks whether the @main function signature conforms to IFJ26:
  * - Must have 0 parameters (returns ERR_SEM_PARAM / 5 if not)
- * - Must return Unit (returns ERR_SEM_TYPE / 6 if not)
+ * - Must return Unit when annotated (returns ERR_SEM_TYPE / 6 if not)
  */
 int sem_check_main(int param_count, TokenType return_type);
 
@@ -57,15 +57,27 @@ int sem_enter_scope(void);
 void sem_exit_scope(void);
 
 /*
+ * Returns the unique ID of the currently active scope
+ */
+int sem_current_scope_id(void);
+
+/*
  * Defines a variable (val or var) in the current local scope
- * - Checks for illegal redefinition in the same scope (returns ERR_SEM_REDEF / 4)
- * - Stores symbol in the symbol table
+ * - Rejects TYPE_BOOL (ERR_SEM_TYPE / 6)
+ * - Checks for illegal redefinition in the same scope (ERR_SEM_REDEF / 4)
+ * - Stores symbol in the symbol table and records its mangled codegen name
  */
 int sem_define_var(const char *name, bool is_val, sym_data_type_t type);
 
 /*
+ * Retrieves the mangled codegen name (e.g., "x$3") for the innermost visible variable.
+ * Returns ERR_SEM_UNDEF (3) if undefined, ERR_SEM_TYPE (6) if identifier is a function.
+ */
+int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size);
+
+/*
  * Validates assignment to variable:
- * - Returns ERR_SEM_UNDEF (3) if variable is not defined
+ * - Returns ERR_SEM_UNDEF (3) if variable is not defined or is a function
  * - Returns ERR_SEM_IMMUTABLE (7) if variable is immutable (val)
  */
 int sem_check_assignment(const char *name);
@@ -73,6 +85,7 @@ int sem_check_assignment(const char *name);
 /*
  * Validates usage of variable:
  * - Returns ERR_SEM_UNDEF (3) if variable is not defined
+ * - Returns ERR_SEM_TYPE (6) if identifier is a function
  */
 int sem_check_var_use(const char *name);
 
@@ -117,7 +130,7 @@ sym_table_t *sem_get_symtable(void);
 sym_data_type_t sem_token_to_sym_type(TokenType type);
 
 /*
- * Checks type compatibility (allows Int -> Double promotion)
+ * Checks type compatibility (rejects TYPE_BOOL, allows Int -> Double promotion)
  */
 int sem_check_type_compatibility(sym_data_type_t target, sym_data_type_t expr_type);
 
