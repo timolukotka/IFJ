@@ -274,21 +274,6 @@ static int parse_params(int *param_count) {
 }
 
 /*
- * Parses conditional expression and verifies TYPE_BOOL result
- */
-static int parse_condition(void) {
-  ExprResult cond;
-  int rc = parse_expr(MODE_CODEGEN, &cond);
-  if (rc != ERR_OK) {
-    return rc;
-  }
-  if (cond.type != TYPE_BOOL) {
-    return ERR_SEM_TYPE;
-  }
-  return ERR_OK;
-}
-
-/*
  * Parses an indented block delimited by INDENT and DEDENT
  */
 static int parse_block(void) {
@@ -371,87 +356,6 @@ static int parse_single_line_body(void) {
   int result = parse_statement();
   sem_exit_scope();
   return result;
-}
-
-/*
- * Parses while loop: while condition do \n INDENT body
- */
-static int parse_while(void) {
-  int result;
-
-  if (next_token() != 0)
-    return 1;
-
-  result = parse_condition();
-  if (result != 0)
-    return result;
-
-  if (current_token.type != TOKEN_KW_DO)
-    return 2;
-
-  if (next_token() != 0)
-    return 1;
-
-  // Mandatory newline before indented body
-  if (current_token.type != TOKEN_NEWLINE)
-    return 2;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token() != 0)
-      return 1;
-  }
-
-  return parse_block();
-}
-
-/*
- * Parses if-then-else statement: if condition then \n INDENT body1 else \n INDENT body2
- */
-static int parse_if(void) {
-  int result;
-
-  if (next_token() != 0)
-    return 1;
-
-  result = parse_condition();
-  if (result != 0)
-    return result;
-
-  if (current_token.type != TOKEN_KW_THEN)
-    return 2;
-
-  if (next_token() != 0)
-    return 1;
-
-  // Mandatory newline before indented then-block
-  if (current_token.type != TOKEN_NEWLINE)
-    return 2;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token() != 0)
-      return 1;
-  }
-
-  result = parse_block();
-  if (result != 0)
-    return result;
-
-  if (current_token.type != TOKEN_KW_ELSE)
-    return 2;
-
-  if (next_token() != 0)
-    return 1;
-
-  // Mandatory newline before indented else-block
-  if (current_token.type != TOKEN_NEWLINE)
-    return 2;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token() != 0)
-      return 1;
-  }
-
-  return parse_block();
 }
 
 /*
@@ -582,6 +486,133 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
     }
 
     *out_returned = true;
+    return ERR_OK;
+  }
+
+    if (tok->type == TOKEN_KW_IF) {
+    ts_adv();
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode != MODE_SYNTAX && cond.type != TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+
+    if (ts_cur()->type != TOKEN_KW_THEN) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    // Must have newline + INDENT after 'then'
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    int label_id = 0;
+    if (mode == MODE_CODEGEN) {
+      label_id = codegen_next_label_id();
+      codegen_if_start(label_id);
+    }
+
+    rc = parse_block();
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_KW_ELSE) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_if_else(label_id);
+    }
+
+    rc = parse_block();
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_if_end(label_id);
+    }
+
+    *out_returned = false;
+    *out_val_type = TYPE_UNIT;
+    return ERR_OK;
+  }
+
+  if (tok->type == TOKEN_KW_WHILE) {
+    ts_adv();
+
+    int label_id = 0;
+    if (mode == MODE_CODEGEN) {
+      label_id = codegen_next_label_id();
+      codegen_while_start(label_id);
+    }
+
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode != MODE_SYNTAX && cond.type != TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+
+    if (ts_cur()->type != TOKEN_KW_DO) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_while_cond(label_id);
+    }
+
+    rc = parse_block();
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_while_end(label_id);
+    }
+
+    *out_returned = false;
+    *out_val_type = TYPE_UNIT;
     return ERR_OK;
   }
 
@@ -851,31 +882,24 @@ static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
   return ERR_OK;
 }
 
-/*
- * Transitional single-pass wrapper around parse_stmt()
- */
 static int parse_statement(void) {
-  if (current_token.type == TOKEN_KW_WHILE) {
-    return parse_while();
-  }
-  if (current_token.type == TOKEN_KW_IF) {
-    return parse_if();
-  }
-
+  bool is_block_stmt = (ts_cur()->type == TOKEN_KW_IF || ts_cur()->type == TOKEN_KW_WHILE);
   bool dummy_ret = false;
   sym_data_type_t dummy_val = TYPE_UNIT;
   int rc = parse_stmt(MODE_CODEGEN, &cur_fn_ctx, false, &dummy_ret, &dummy_val);
   if (rc != ERR_OK) {
     return rc;
   }
-  if (current_token.type != TOKEN_NEWLINE &&
-      current_token.type != TOKEN_DEDENT &&
-      current_token.type != TOKEN_EOF) {
-        return ERR_SYNTAX;
-      }
-  if (current_token.type == TOKEN_NEWLINE) {
-    if (next_token() != 0)
-      return 1;
+  if (!is_block_stmt) {
+    if (current_token.type != TOKEN_NEWLINE &&
+        current_token.type != TOKEN_DEDENT &&
+        current_token.type != TOKEN_EOF) {
+          return ERR_SYNTAX;
+        }
+    if (current_token.type == TOKEN_NEWLINE) {
+      if (next_token() != 0)
+        return 1;
+    }
   }
   return ERR_OK;
 }
