@@ -10,7 +10,7 @@
 static sym_table_t symtable;
 static bool symtable_initialized = false;
 
-// Dynamically allocated pending calls (call-before-definition)
+// Dynamically allocated pending calls (legacy single-pass fallback)
 typedef struct {
   char *name;
   int arg_count;
@@ -20,7 +20,7 @@ static pending_call_t *pending_calls = NULL;
 static int pending_call_count = 0;
 static int pending_call_capacity = 0;
 
-// Dynamically allocated pending parameters
+// Dynamically allocated pending parameters for current function header
 typedef struct {
   char *name;
   TokenType type;
@@ -29,6 +29,79 @@ typedef struct {
 static param_info_t *pending_params = NULL;
 static int pending_param_count = 0;
 static int pending_param_capacity = 0;
+
+// Auxiliary metadata for functions (stores parameter types & inference state)
+typedef struct {
+  char *name;
+  bool is_builtin;
+  bool is_main;
+  bool is_any_param;
+  bool has_explicit_ret;
+  sym_data_type_t ret_type;
+  InferState infer_state;
+  int param_cnt;
+  sym_data_type_t *param_types;
+} func_meta_t;
+
+static func_meta_t *func_table = NULL;
+static int func_count = 0;
+static int func_capacity = 0;
+
+static func_meta_t *find_func_meta(const char *name) {
+  if (name == NULL) {
+    return NULL;
+  }
+  for (int i = 0; i < func_count; i++) {
+    if (strcmp(func_table[i].name, name) == 0) {
+      return &func_table[i];
+    }
+  }
+  return NULL;
+}
+
+static int add_func_meta(const char *name, bool is_builtin, bool is_main,
+                         bool is_any_param, bool has_explicit_ret,
+                         sym_data_type_t ret_type, int param_cnt,
+                         const sym_data_type_t *param_types) {
+  if (func_count >= func_capacity) {
+    int new_cap = func_capacity == 0 ? 16 : func_capacity * 2;
+    func_meta_t *new_arr = realloc(func_table, sizeof(func_meta_t) * new_cap);
+    if (new_arr == NULL) {
+      return ERR_INTERNAL;
+    }
+    func_table = new_arr;
+    func_capacity = new_cap;
+  }
+
+  func_meta_t *meta = &func_table[func_count];
+  meta->name = strdup(name);
+  if (meta->name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  meta->param_types = NULL;
+  if (param_cnt > 0) {
+    meta->param_types = malloc(sizeof(sym_data_type_t) * param_cnt);
+    if (meta->param_types == NULL) {
+      free(meta->name);
+      return ERR_INTERNAL;
+    }
+    for (int i = 0; i < param_cnt; i++) {
+      meta->param_types[i] = param_types[i];
+    }
+  }
+
+  meta->is_builtin = is_builtin;
+  meta->is_main = is_main;
+  meta->is_any_param = is_any_param;
+  meta->has_explicit_ret = has_explicit_ret;
+  meta->ret_type = ret_type;
+  meta->infer_state = has_explicit_ret ? INF_RESOLVED : INF_UNVISITED;
+  meta->param_cnt = param_cnt;
+
+  func_count++;
+  return ERR_OK;
+}
 
 sym_data_type_t sem_token_to_sym_type(TokenType type) {
   switch (type) {
@@ -40,10 +113,6 @@ sym_data_type_t sem_token_to_sym_type(TokenType type) {
   }
 }
 
-/*
- * Defines a variable (val or var) in the current local scope.
- * Returns ERR_SEM_REDEF (4) if a variable with this name already exists in the same block.
- */
 int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -67,14 +136,9 @@ int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   return ERR_OK;
 }
 
-/*
- * Checks whether the @main function signature conforms to IFJ26:
- * - Must have 0 parameters (returns ERR_SEM_PARAM / 5 if not)
- * - Must return Unit (returns ERR_SEM_TYPE / 6 if not)
- */
 int sem_check_main(int param_count, TokenType return_type) {
   if (param_count != 0) {
-    return ERR_SEM_PARAM; // Error 5
+    return ERR_SEM_PARAM; // Error 5: @main has parameters
   }
 
   if (return_type != TOKEN_TYPE_UNIT) {
@@ -84,7 +148,9 @@ int sem_check_main(int param_count, TokenType return_type) {
   return ERR_OK;
 }
 
-static int register_builtin(const char *name, int param_count, sym_data_type_t ret_type) {
+static int register_builtin(const char *name, int param_count,
+                            const sym_data_type_t *param_types,
+                            bool is_any_param, sym_data_type_t ret_type) {
   sym_data_t data = {0};
   data.kind = SYMBOL_FUNC;
   data.data_type = ret_type;
@@ -94,29 +160,34 @@ static int register_builtin(const char *name, int param_count, sym_data_type_t r
   if (!symtable_insert_symbol(&symtable, name, data)) {
     return ERR_INTERNAL;
   }
-  return ERR_OK;
+
+  return add_func_meta(name, true, false, is_any_param, true, ret_type, param_count, param_types);
 }
 
-/*
- * Initializes semantic analyzer and symbol table
- */
 int sem_init(void) {
   if (!init_symtable(&symtable)) {
     return ERR_INTERNAL;
   }
   symtable_initialized = true;
 
+  sym_data_type_t any_p[1] = { TYPE_UNIT };
+  sym_data_type_t dbl_p[1] = { TYPE_DOUBLE };
+  sym_data_type_t str_p[1] = { TYPE_STRING };
+  sym_data_type_t int_p[1] = { TYPE_INT };
+  sym_data_type_t ord_p[2] = { TYPE_STRING, TYPE_INT };
+  sym_data_type_t sub_p[3] = { TYPE_STRING, TYPE_INT, TYPE_INT };
+
   // Register official 10 built-in functions into global scope
-  if (register_builtin("print", 1, TYPE_UNIT) != 0 ||
-      register_builtin("readLine", 0, TYPE_STRING) != 0 ||
-      register_builtin("readInt", 0, TYPE_INT) != 0 ||
-      register_builtin("readDouble", 0, TYPE_DOUBLE) != 0 ||
-      register_builtin("toStr", 1, TYPE_STRING) != 0 ||
-      register_builtin("toInt", 1, TYPE_INT) != 0 ||
-      register_builtin("strLength", 1, TYPE_INT) != 0 ||
-      register_builtin("subStr", 3, TYPE_STRING) != 0 ||
-      register_builtin("ord", 2, TYPE_INT) != 0 ||
-      register_builtin("chr", 1, TYPE_STRING) != 0) {
+  if (register_builtin("print", 1, any_p, true, TYPE_UNIT) != 0 ||
+      register_builtin("readLine", 0, NULL, false, TYPE_STRING) != 0 ||
+      register_builtin("readInt", 0, NULL, false, TYPE_INT) != 0 ||
+      register_builtin("readDouble", 0, NULL, false, TYPE_DOUBLE) != 0 ||
+      register_builtin("toStr", 1, any_p, true, TYPE_STRING) != 0 ||
+      register_builtin("toInt", 1, dbl_p, false, TYPE_INT) != 0 ||
+      register_builtin("strLength", 1, str_p, false, TYPE_INT) != 0 ||
+      register_builtin("subStr", 3, sub_p, false, TYPE_STRING) != 0 ||
+      register_builtin("ord", 2, ord_p, false, TYPE_INT) != 0 ||
+      register_builtin("chr", 1, int_p, false, TYPE_STRING) != 0) {
     return ERR_INTERNAL;
   }
 
@@ -133,9 +204,6 @@ void sem_clear_params(void) {
   pending_param_capacity = 0;
 }
 
-/*
- * Cleans up semantic analyzer and frees symbol table
- */
 void sem_cleanup(void) {
   if (symtable_initialized) {
     symtable_delete_table(&symtable);
@@ -150,29 +218,29 @@ void sem_cleanup(void) {
   pending_call_count = 0;
   pending_call_capacity = 0;
 
+  for (int i = 0; i < func_count; i++) {
+    free(func_table[i].name);
+    free(func_table[i].param_types);
+  }
+  free(func_table);
+  func_table = NULL;
+  func_count = 0;
+  func_capacity = 0;
+
   sem_clear_params();
 }
 
-/*
- * Enters a new scope (entering function body, if branch, while loop)
- */
 int sem_enter_scope(void) {
   if (!symtable_enter_scope(&symtable)) {
-    return ERR_INTERNAL; // Error 99
+    return ERR_INTERNAL;
   }
   return ERR_OK;
 }
 
-/*
- * Leaves the current scope
- */
 void sem_exit_scope(void) {
   symtable_exit_scope(&symtable);
 }
 
-/*
- * Validates assignment to variable
- */
 int sem_check_assignment(const char *name) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -184,15 +252,12 @@ int sem_check_assignment(const char *name) {
   }
 
   if (sym->kind == SYMBOL_VAL) {
-    return ERR_SEM_IMMUTABLE; // Error 7: write to val
+    return ERR_SEM_IMMUTABLE; // Error 7: write to immutable val
   }
 
   return ERR_OK;
 }
 
-/*
- * Validates variable usage in expressions or returns
- */
 int sem_check_var_use(const char *name) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -238,6 +303,17 @@ int sem_add_param(const char *name, TokenType type) {
   return ERR_OK;
 }
 
+int sem_get_pending_param_count(void) {
+  return pending_param_count;
+}
+
+const char *sem_get_pending_param_name(int index) {
+  if (index < 0 || index >= pending_param_count) {
+    return NULL;
+  }
+  return pending_params[index].name;
+}
+
 int sem_push_params_to_scope(void) {
   for (int i = 0; i < pending_param_count; i++) {
     sym_data_t data = {0};
@@ -254,27 +330,48 @@ int sem_push_params_to_scope(void) {
   return ERR_OK;
 }
 
-int sem_define_func(const char *name, int param_count, TokenType ret_type) {
+int sem_define_func_full(const char *name, bool is_main, bool has_explicit_ret, TokenType ret_type) {
   if (name == NULL) {
     return ERR_INTERNAL;
   }
 
-  // Semantic error 4: redefinition of function
+  // Semantic error 4: redefinition of function or collision with built-in/@main
   if (symtable_search_local(&symtable, name) != NULL) {
     return ERR_SEM_REDEF;
   }
 
+  sym_data_type_t resolved_ret = has_explicit_ret ? sem_token_to_sym_type(ret_type) : TYPE_UNIT;
+
   sym_data_t data = {0};
   data.kind = SYMBOL_FUNC;
-  data.data_type = sem_token_to_sym_type(ret_type);
+  data.data_type = resolved_ret;
   data.initialized = true;
-  data.param_cnt = param_count;
+  data.param_cnt = pending_param_count;
 
   if (!symtable_insert_symbol(&symtable, name, data)) {
     return ERR_INTERNAL;
   }
 
-  return ERR_OK;
+  sym_data_type_t *ptypes = NULL;
+  if (pending_param_count > 0) {
+    ptypes = malloc(sizeof(sym_data_type_t) * pending_param_count);
+    if (ptypes == NULL) {
+      return ERR_INTERNAL;
+    }
+    for (int i = 0; i < pending_param_count; i++) {
+      ptypes[i] = sem_token_to_sym_type(pending_params[i].type);
+    }
+  }
+
+  int res = add_func_meta(name, false, is_main, false, has_explicit_ret,
+                          resolved_ret, pending_param_count, ptypes);
+  free(ptypes);
+  return res;
+}
+
+int sem_define_func(const char *name, int param_count, TokenType ret_type) {
+  (void)param_count;
+  return sem_define_func_full(name, false, ret_type != TOKEN_NONE, ret_type);
 }
 
 int sem_check_func_call(const char *name, int arg_count) {
@@ -284,7 +381,6 @@ int sem_check_func_call(const char *name, int arg_count) {
 
   sym_data_t *sym = symtable_search(&symtable, name);
   if (sym != NULL) {
-    // Function exists in symtable (built-in or previously defined)
     if (sym->kind != SYMBOL_FUNC) {
       return ERR_SEM_UNDEF; // Identifier is a variable, not a function
     }
@@ -315,6 +411,38 @@ int sem_check_func_call(const char *name, int arg_count) {
   return ERR_OK;
 }
 
+int sem_check_call_args(const char *name, const sym_data_type_t *arg_types, int arg_count) {
+  if (name == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  sym_data_t *sym = symtable_search(&symtable, name);
+  if (sym == NULL || sym->kind != SYMBOL_FUNC) {
+    return ERR_SEM_UNDEF; // Error 3: undefined function or variable called as function
+  }
+
+  func_meta_t *meta = find_func_meta(name);
+  if (meta == NULL) {
+    return ERR_INTERNAL;
+  }
+
+  if (meta->param_cnt != arg_count) {
+    return ERR_SEM_PARAM; // Error 5: wrong argument count
+  }
+
+  for (int i = 0; i < arg_count; i++) {
+    sym_data_type_t arg_t = arg_types[i];
+    if (meta->is_any_param) {
+      continue; // print / toStr accept any argument type
+    }
+    if (sem_check_type_compatibility(meta->param_types[i], arg_t) != ERR_OK) {
+      return ERR_SEM_PARAM; // Error 5: incompatible argument type
+    }
+  }
+
+  return ERR_OK;
+}
+
 int sem_validate_pending_calls(void) {
   for (int i = 0; i < pending_call_count; i++) {
     sym_data_t *sym = symtable_search(&symtable, pending_calls[i].name);
@@ -326,6 +454,53 @@ int sem_validate_pending_calls(void) {
     }
   }
   return ERR_OK;
+}
+
+bool sem_func_exists(const char *name) {
+  return find_func_meta(name) != NULL;
+}
+
+bool sem_func_is_builtin(const char *name) {
+  func_meta_t *meta = find_func_meta(name);
+  return meta != NULL && meta->is_builtin;
+}
+
+bool sem_func_has_explicit_ret(const char *name) {
+  func_meta_t *meta = find_func_meta(name);
+  return meta != NULL && meta->has_explicit_ret;
+}
+
+sym_data_type_t sem_get_func_ret_type(const char *name) {
+  func_meta_t *meta = find_func_meta(name);
+  return meta != NULL ? meta->ret_type : TYPE_UNIT;
+}
+
+sym_data_type_t sem_get_func_param_type(const char *name, int index) {
+  func_meta_t *meta = find_func_meta(name);
+  if (meta == NULL || meta->is_any_param || index < 0 || index >= meta->param_cnt) {
+    return TYPE_UNIT;
+  }
+  return meta->param_types[index];
+}
+
+InferState sem_get_func_infer_state(const char *name) {
+  func_meta_t *meta = find_func_meta(name);
+  return meta != NULL ? meta->infer_state : INF_UNVISITED;
+}
+
+void sem_set_func_infer_state(const char *name, InferState state, sym_data_type_t resolved_ret) {
+  func_meta_t *meta = find_func_meta(name);
+  if (meta == NULL) {
+    return;
+  }
+  meta->infer_state = state;
+  if (state == INF_RESOLVED) {
+    meta->ret_type = resolved_ret;
+    sym_data_t *sym = symtable_search(&symtable, name);
+    if (sym != NULL && sym->kind == SYMBOL_FUNC) {
+      sym->data_type = resolved_ret;
+    }
+  }
 }
 
 sym_table_t *sem_get_symtable(void) {
