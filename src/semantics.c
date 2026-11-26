@@ -1,4 +1,9 @@
-/* Project IFJ26, Author: Matus Heldi (xheldim00) */
+/**
+ * @file semantics.c
+ * @brief Semantic analyzer, scope management and function table implementation.
+ * Project: IFJ26 Compiler
+ * @author Matus Heldi <xheldim00>
+ */
 
 #include "semantics.h"
 #include "codegen.h"
@@ -7,11 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Symbol table instance managed by semantic analyzer
+/** @brief Symbol table instance managed by the semantic analyzer. */
 static sym_table_t symtable;
 static bool symtable_initialized = false;
 
-// Dynamically allocated pending calls (legacy single-pass fallback)
+/**
+ * @brief Queued function call for single-pass fallback validation.
+ */
 typedef struct {
   char *name;
   int arg_count;
@@ -21,7 +28,9 @@ static pending_call_t *pending_calls = NULL;
 static int pending_call_count = 0;
 static int pending_call_capacity = 0;
 
-// Dynamically allocated pending parameters for current function header
+/**
+ * @brief Pending formal parameter collected while parsing a function header.
+ */
 typedef struct {
   char *name;
   TokenType type;
@@ -31,7 +40,9 @@ static param_info_t *pending_params = NULL;
 static int pending_param_count = 0;
 static int pending_param_capacity = 0;
 
-// Auxiliary metadata for functions (stores parameter types & inference state)
+/**
+ * @brief Function metadata storing parameter types, built-in flags and inference state.
+ */
 typedef struct {
   char *name;
   bool is_builtin;
@@ -48,6 +59,12 @@ static func_meta_t *func_table = NULL;
 static int func_count = 0;
 static int func_capacity = 0;
 
+/**
+ * @brief Looks up function metadata by name in func_table.
+ *
+ * @param name Function identifier.
+ * @return Pointer to func_meta_t, or NULL if not found.
+ */
 static func_meta_t *find_func_meta(const char *name) {
   if (name == NULL) {
     return NULL;
@@ -60,6 +77,11 @@ static func_meta_t *find_func_meta(const char *name) {
   return NULL;
 }
 
+/**
+ * @brief Appends a function metadata record to func_table.
+ *
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on allocation failure.
+ */
 static int add_func_meta(const char *name, bool is_builtin, bool is_main,
                          bool is_any_param, bool has_explicit_ret,
                          sym_data_type_t ret_type, int param_cnt,
@@ -104,6 +126,9 @@ static int add_func_meta(const char *name, bool is_builtin, bool is_main,
   return ERR_OK;
 }
 
+/**
+ * @brief Converts a scanner type token to sym_data_type_t.
+ */
 sym_data_type_t sem_token_to_sym_type(TokenType type) {
   switch (type) {
     case TOKEN_TYPE_INT:    return TYPE_INT;
@@ -114,6 +139,9 @@ sym_data_type_t sem_token_to_sym_type(TokenType type) {
   }
 }
 
+/**
+ * @brief Defines a new val or var in the current local scope.
+ */
 int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -141,6 +169,9 @@ int sem_define_var(const char *name, bool is_val, sym_data_type_t type) {
   return ERR_OK;
 }
 
+/**
+ * @brief Writes the mangled codegen name (e.g. "x$3") for a visible variable.
+ */
 int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size) {
   if (name == NULL || out_buf == NULL || buf_size == 0) {
     return ERR_INTERNAL;
@@ -158,18 +189,26 @@ int sem_get_var_cg_name(const char *name, char *out_buf, size_t buf_size) {
   return ERR_OK;
 }
 
+/**
+ * @brief Validates the signature of @main (0 parameters and Unit return type).
+ */
 int sem_check_main(int param_count, TokenType return_type) {
   if (param_count != 0) {
     return ERR_SEM_PARAM; // Error 5: @main has parameters
   }
 
   if (return_type != TOKEN_TYPE_UNIT && return_type != TOKEN_NONE) {
-    return ERR_SEM_TYPE;  // Error 6: @main must return Unit
+    return ERR_SEM_TYPE; // Error 6: @main must return Unit
   }
 
   return ERR_OK;
 }
 
+/**
+ * @brief Inserts one built-in function into the symbol table and metadata table.
+ *
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on failure.
+ */
 static int register_builtin(const char *name, int param_count,
                             const sym_data_type_t *param_types,
                             bool is_any_param, sym_data_type_t ret_type) {
@@ -186,6 +225,9 @@ static int register_builtin(const char *name, int param_count,
   return add_func_meta(name, true, false, is_any_param, true, ret_type, param_count, param_types);
 }
 
+/**
+ * @brief Initializes the symbol table and registers all 10 built-in IFJ26 functions.
+ */
 int sem_init(void) {
   if (!init_symtable(&symtable)) {
     return ERR_INTERNAL;
@@ -216,6 +258,9 @@ int sem_init(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Frees all temporary pending formal parameters.
+ */
 void sem_clear_params(void) {
   for (int i = 0; i < pending_param_count; i++) {
     free(pending_params[i].name);
@@ -226,6 +271,9 @@ void sem_clear_params(void) {
   pending_param_capacity = 0;
 }
 
+/**
+ * @brief Cleans up the symbol table, pending calls, function table and parameters.
+ */
 void sem_cleanup(void) {
   if (symtable_initialized) {
     symtable_delete_table(&symtable);
@@ -252,6 +300,9 @@ void sem_cleanup(void) {
   sem_clear_params();
 }
 
+/**
+ * @brief Pushes a new local scope onto the symbol table.
+ */
 int sem_enter_scope(void) {
   if (!symtable_enter_scope(&symtable)) {
     return ERR_INTERNAL;
@@ -259,10 +310,16 @@ int sem_enter_scope(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Pops the current local scope from the symbol table.
+ */
 void sem_exit_scope(void) {
   symtable_exit_scope(&symtable);
 }
 
+/**
+ * @brief Returns the scope ID of the current top scope.
+ */
 int sem_current_scope_id(void) {
   if (!symtable_initialized || symtable.current_levels == NULL ||
       symtable.current_levels->top == NULL) {
@@ -271,6 +328,9 @@ int sem_current_scope_id(void) {
   return symtable.current_levels->top->scope_id;
 }
 
+/**
+ * @brief Checks that target variable exists and is mutable (var).
+ */
 int sem_check_assignment(const char *name) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -292,6 +352,9 @@ int sem_check_assignment(const char *name) {
   return ERR_OK;
 }
 
+/**
+ * @brief Checks that identifier is a defined variable and not a function.
+ */
 int sem_check_var_use(const char *name) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -309,6 +372,9 @@ int sem_check_var_use(const char *name) {
   return ERR_OK;
 }
 
+/**
+ * @brief Adds a formal parameter to the pending list and rejects duplicates.
+ */
 int sem_add_param(const char *name, TokenType type) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -341,10 +407,16 @@ int sem_add_param(const char *name, TokenType type) {
   return ERR_OK;
 }
 
+/**
+ * @brief Returns the count of pending formal parameters.
+ */
 int sem_get_pending_param_count(void) {
   return pending_param_count;
 }
 
+/**
+ * @brief Returns the pending formal parameter name at index.
+ */
 const char *sem_get_pending_param_name(int index) {
   if (index < 0 || index >= pending_param_count) {
     return NULL;
@@ -352,6 +424,9 @@ const char *sem_get_pending_param_name(int index) {
   return pending_params[index].name;
 }
 
+/**
+ * @brief Inserts pending formal parameters into the active scope as immutable vals.
+ */
 int sem_push_params_to_scope(void) {
   for (int i = 0; i < pending_param_count; i++) {
     sym_data_t data = {0};
@@ -368,6 +443,9 @@ int sem_push_params_to_scope(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Defines a function in global scope and stores its metadata.
+ */
 int sem_define_func_full(const char *name, bool is_main, bool has_explicit_ret, TokenType ret_type) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -407,11 +485,17 @@ int sem_define_func_full(const char *name, bool is_main, bool has_explicit_ret, 
   return res;
 }
 
+/**
+ * @brief Legacy wrapper for defining a non-main function.
+ */
 int sem_define_func(const char *name, int param_count, TokenType ret_type) {
   (void)param_count;
   return sem_define_func_full(name, false, ret_type != TOKEN_NONE, ret_type);
 }
 
+/**
+ * @brief Checks a call's argument count or queues it if called before definition.
+ */
 int sem_check_func_call(const char *name, int arg_count) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -449,6 +533,9 @@ int sem_check_func_call(const char *name, int arg_count) {
   return ERR_OK;
 }
 
+/**
+ * @brief Validates call existence, parameter count and argument type compatibility.
+ */
 int sem_check_call_args(const char *name, const sym_data_type_t *arg_types, int arg_count) {
   if (name == NULL) {
     return ERR_INTERNAL;
@@ -486,6 +573,9 @@ int sem_check_call_args(const char *name, const sym_data_type_t *arg_types, int 
   return ERR_OK;
 }
 
+/**
+ * @brief Resolves all pending forward function calls queued in single-pass mode.
+ */
 int sem_validate_pending_calls(void) {
   for (int i = 0; i < pending_call_count; i++) {
     sym_data_t *sym = symtable_search(&symtable, pending_calls[i].name);
@@ -499,25 +589,40 @@ int sem_validate_pending_calls(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Returns true if a function exists in func_table.
+ */
 bool sem_func_exists(const char *name) {
   return find_func_meta(name) != NULL;
 }
 
+/**
+ * @brief Returns true if name is a built-in function.
+ */
 bool sem_func_is_builtin(const char *name) {
   func_meta_t *meta = find_func_meta(name);
   return meta != NULL && meta->is_builtin;
 }
 
+/**
+ * @brief Returns true if the function had an explicit return type annotation.
+ */
 bool sem_func_has_explicit_ret(const char *name) {
   func_meta_t *meta = find_func_meta(name);
   return meta != NULL && meta->has_explicit_ret;
 }
 
+/**
+ * @brief Returns the declared or inferred return type of name.
+ */
 sym_data_type_t sem_get_func_ret_type(const char *name) {
   func_meta_t *meta = find_func_meta(name);
   return meta != NULL ? meta->ret_type : TYPE_UNIT;
 }
 
+/**
+ * @brief Returns the parameter type at index for function name.
+ */
 sym_data_type_t sem_get_func_param_type(const char *name, int index) {
   func_meta_t *meta = find_func_meta(name);
   if (meta == NULL || meta->is_any_param || index < 0 || index >= meta->param_cnt) {
@@ -526,11 +631,17 @@ sym_data_type_t sem_get_func_param_type(const char *name, int index) {
   return meta->param_types[index];
 }
 
+/**
+ * @brief Returns the Pass 2 inference state for function name.
+ */
 InferState sem_get_func_infer_state(const char *name) {
   func_meta_t *meta = find_func_meta(name);
   return meta != NULL ? meta->infer_state : INF_UNVISITED;
 }
 
+/**
+ * @brief Sets the Pass 2 inference state and updates return type when resolved.
+ */
 void sem_set_func_infer_state(const char *name, InferState state, sym_data_type_t resolved_ret) {
   func_meta_t *meta = find_func_meta(name);
   if (meta == NULL) {
@@ -546,10 +657,16 @@ void sem_set_func_infer_state(const char *name, InferState state, sym_data_type_
   }
 }
 
+/**
+ * @brief Returns a pointer to the internal symbol table.
+ */
 sym_table_t *sem_get_symtable(void) {
   return &symtable;
 }
 
+/**
+ * @brief Checks if expr_type can be used where target is expected (allows Int -> Double).
+ */
 int sem_check_type_compatibility(sym_data_type_t target, sym_data_type_t expr_type) {
   if (target == TYPE_BOOL || expr_type == TYPE_BOOL) {
     return ERR_SEM_TYPE; // Boolean cannot escape conditions
