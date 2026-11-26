@@ -136,7 +136,7 @@ static int parse_params(int *param_count) {
       return result;
 
     //Check parameter type
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     if (!is_type(current_token.type))
@@ -150,11 +150,11 @@ static int parse_params(int *param_count) {
     (*param_count)++;
 
     //Fetch next token after type
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     if (current_token.type == TOKEN_COMMA) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
 
       //Allow optional trailing comma before ")"
@@ -183,14 +183,14 @@ static int parse_condition(void) {
   }
 
   //Relational operator
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   if (!is_relop(current_token.type))
     return 2;
 
   //Right operand
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   if (current_token.type == TOKEN_IDENTIFIER) {
@@ -202,7 +202,7 @@ static int parse_condition(void) {
   }
 
   //Fetch token after condition ("do" or "then")
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   return 0;
@@ -276,7 +276,7 @@ static int parse_while(void) {
   int result;
 
   //Fetch first token of condition
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   result = parse_condition();
@@ -306,7 +306,7 @@ static int parse_if(void)
   int result;
 
   //Fetch first token of condition
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   result = parse_condition();
@@ -360,13 +360,13 @@ static int parse_var_def(void) {
   if (var_name == NULL)
     return ERR_INTERNAL;
   //Fetch next token to check for optional type or "="
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     free(var_name);
     return 1;
   }
   //Optional type [: Type]
   if (current_token.type == TOKEN_COLON) {
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(var_name);
       return 1;
     }
@@ -375,7 +375,7 @@ static int parse_var_def(void) {
       return 2;
     }
     var_type = current_token.type;
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(var_name);
       return 1;
     }
@@ -386,7 +386,7 @@ static int parse_var_def(void) {
     return 2;
   }
   //Fetch first token of right-hand side
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     free(var_name);
     return 1;
   }
@@ -405,7 +405,7 @@ static int parse_var_def(void) {
       free(var_name);
       return ERR_INTERNAL;
     }
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(var_name);
       free(func_name);
       return 1;
@@ -415,7 +415,7 @@ static int parse_var_def(void) {
       free(func_name);
       return 2;
     }
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(var_name);
       free(func_name);
       return 1;
@@ -434,7 +434,7 @@ static int parse_var_def(void) {
       return result;
     }
     expr_type = func_sym->data_type;
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(var_name);
       return 1;
     }
@@ -469,7 +469,7 @@ static int parse_var_def(void) {
   if (result != 0)
     return result;
   //Fetch next token for subsequent statements
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
   return 0;
 }
@@ -480,7 +480,7 @@ static int parse_var_def(void) {
 static int parse_return(void) {
   int result;
   //Fetch token after "return"
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
   //If there is an expression/value or function call
   if (current_token.type != TOKEN_NEWLINE) {
@@ -495,7 +495,7 @@ static int parse_return(void) {
       char *func_name = strdup(current_token.value.str_val);
       if (func_name == NULL)
         return ERR_INTERNAL;
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         free(func_name);
         return 1;
       }
@@ -503,7 +503,7 @@ static int parse_return(void) {
         free(func_name);
         return 2;
       }
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         free(func_name);
         return 1;
       }
@@ -517,7 +517,7 @@ static int parse_return(void) {
       free(func_name);
       if (result != 0)
         return result;
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
     } else {
       ExprResult expr_res;
@@ -529,7 +529,7 @@ static int parse_return(void) {
       return 2;
   }
   //Fetch next token for following statements
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
   return 0;
 }
@@ -559,11 +559,11 @@ static int parse_arguments(int *arg_count) {
       }
 
     //Fetch next token after argument
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     if (current_token.type == TOKEN_COMMA) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
 
       //Allow optional trailing comma before ")"
@@ -588,7 +588,7 @@ static int parse_id_statement(void) {
     return ERR_INTERNAL;
 
   //Fetch token after identifier can be "=", "(", EOL (standalone expression)
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     free(id_name);
     return 1;
   }
@@ -606,7 +606,7 @@ static int parse_id_statement(void) {
     free(id_name);
 
     //Assigment: id = expression (x = 42, x = i + 1, x = readInt())
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     ExprResult expr_res;
@@ -624,14 +624,14 @@ static int parse_id_statement(void) {
       return 2;
 
     if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
     }
 
     return 0;
   } else if (current_token.type == TOKEN_LPAREN) {
     //Standalone function call: id(args) print(result)
-    if (get_next_token(&current_token) != 0) {
+    if (next_token() != 0) {
       free(id_name);
       return 1;
     }
@@ -649,11 +649,11 @@ static int parse_id_statement(void) {
       return result;
 
     //Statement can end with EOL, DEDENT or EOF
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
     } else if (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
       return 2;
@@ -668,7 +668,7 @@ static int parse_id_statement(void) {
       return result;
 
     //Standalone identifier expression (implicit return: result\n)
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     return 0;
@@ -680,18 +680,18 @@ static int parse_id_statement(void) {
       return result;
 
     while (is_arithmetic(current_token.type)) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
 
       if (is_literal(current_token.type)) {
-        if (get_next_token(&current_token) != 0)
+        if (next_token() != 0)
           return 1;
       } else if (current_token.type == TOKEN_IDENTIFIER) {
-        if (get_next_token(&current_token) != 0)
+        if (next_token() != 0)
           return 1;
 
         if (current_token.type == TOKEN_LPAREN) {
-          if (get_next_token(&current_token) != 0)
+          if (next_token() != 0)
             return 1;
 
           int arg_count = 0;
@@ -699,7 +699,7 @@ static int parse_id_statement(void) {
           if (result != 0)
             return result;
 
-          if (get_next_token(&current_token) != 0)
+          if (next_token() != 0)
             return 1;
         }
       } else {
@@ -711,7 +711,7 @@ static int parse_id_statement(void) {
       return 2;
 
     if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
     }
 
@@ -742,7 +742,7 @@ static int parse_statement(void) {
     if (result != 0)
       return result;
 
-    if (get_next_token(&current_token) != 0)
+    if (next_token() != 0)
       return 1;
 
     return 0;
@@ -756,7 +756,7 @@ static int parse_statement(void) {
       if (result != 0)
         return result;
 
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
 
       return 0;
@@ -790,7 +790,7 @@ static int parse_function(bool is_main) {
   }
 
   //Fetch first token inside parentheses
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     free(func_name);
     return 1;
   }
@@ -802,14 +802,14 @@ static int parse_function(bool is_main) {
   }
 
   //Fetch next token to check for optional return type or "="
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     free(func_name);
     return 1;
   }
 
   //Optional return type [: Type]
   if (current_token.type == TOKEN_COLON) {
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         free(func_name);
         return 1;
       }
@@ -821,7 +821,7 @@ static int parse_function(bool is_main) {
 
       return_type = current_token.type;
 
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         free(func_name);
         return 1;
       }
@@ -851,12 +851,12 @@ static int parse_function(bool is_main) {
     return 2;
 
   //Fetch first token of function body
-  if (get_next_token(&current_token) != 0)
+  if (next_token() != 0)
     return 1;
 
   //Skip newlines before body statements
   while (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
+      if (next_token() != 0)
         return 1;
     }
 
@@ -873,11 +873,14 @@ int parse(void) {
     return ERR_INTERNAL;
   }
 
+  current_token.type = TOKEN_NONE;
+  current_token.value.str_val = NULL;
+
   //Initialize IFJcode26 generation and built-in functions
   codegen_program_start();
   codegen_builtins();
 
-  if (get_next_token(&current_token) != 0) {
+  if (next_token() != 0) {
     codegen_abort();
     sem_cleanup();
     return 1;
@@ -895,7 +898,7 @@ int parse(void) {
   while (current_token.type != TOKEN_EOF) {
     if (current_token.type == TOKEN_NEWLINE) {
       //skip empty lines
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         codegen_abort();
         sem_cleanup();
         return 1;
@@ -911,14 +914,14 @@ int parse(void) {
       main_count++;
 
       //Fetch next token (can be "def" directly or on the next line)
-      if (get_next_token(&current_token) != 0) {
+      if (next_token() != 0) {
         codegen_abort();
         sem_cleanup();
         return 1;
       }
 
       while (current_token.type == TOKEN_NEWLINE) {
-        if (get_next_token(&current_token) != 0) {
+        if (next_token() != 0) {
           codegen_abort();
           sem_cleanup();
           return 1;
