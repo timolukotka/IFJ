@@ -59,6 +59,13 @@ static const Token *ts_cur(void) {
   return &ts.items[ts.count - 1];
 }
 
+static const Token *ts_peek(size_t offset) {
+  if (ts.pos + offset < ts.count) {
+    return &ts.items[ts.pos + offset];
+  }
+  return &ts.items[ts.count - 1];
+}
+
 static void ts_adv(void) {
   if (ts.pos + 1 < ts.count) {
     ts.pos++;
@@ -125,13 +132,6 @@ static int is_type(TokenType type) {
  */
 static int is_literal(TokenType type) {
   return (type == TOKEN_LIT_INT || type == TOKEN_LIT_DOUBLE || type == TOKEN_LIT_STRING);
-}
-
-/*
- *Checks if the given token can start a statement
- */
-static int is_statement_start(TokenType type) {
-  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_IDENTIFIER || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF || is_literal(type) || type == TOKEN_LPAREN);
 }
 
 /*
@@ -272,73 +272,96 @@ static int parse_condition(void) {
 }
 
 /*
- *Parses a block of statements delimited by INDENT and DEDENT or a single-line statement
+ * Parses an indented block delimited by INDENT and DEDENT
  */
-static int parse_block(void)
-{
+static int parse_block(void) {
   int result;
 
-  if (current_token.type == TOKEN_INDENT) {
-    //Indented multi_line block
-    if (sem_enter_scope() != 0)
-      return ERR_INTERNAL;
+  if (current_token.type != TOKEN_INDENT) {
+    return 2;
+  }
 
-    if (sem_push_params_to_scope() != 0)
-      return ERR_INTERNAL;
+  if (sem_enter_scope() != 0)
+    return ERR_INTERNAL;
 
-    if (next_token () != 0)
+  if (sem_push_params_to_scope() != 0)
+    return ERR_INTERNAL;
+
+  if (next_token() != 0)
+    return 1;
+
+  // Skip empty lines at the start of the block
+  while (current_token.type == TOKEN_NEWLINE) {
+    if (next_token() != 0)
       return 1;
+  }
 
-    //Skip empty lines at the start of the block
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (next_token () != 0)
-        return 1;
+  // Empty blocks are syntax errors in IFJ26
+  if (current_token.type == TOKEN_DEDENT || current_token.type == TOKEN_EOF) {
+    sem_exit_scope();
+    return 2;
+  }
+
+  // Parse statements until DEDENT or EOF
+  while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
+    result = parse_statement();
+    if (result != 0) {
+      sem_exit_scope();
+      return result;
     }
 
-    //Parse statements until DEDENT or EOF
-    while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-      result = parse_statement();
-      if (result != 0)
-        return result;
-
-      //Skip empty lines between statements
-      while (current_token.type == TOKEN_NEWLINE) {
-        if (next_token () != 0)
-          return 1;
+    // Skip empty lines between statements
+    while (current_token.type == TOKEN_NEWLINE) {
+      if (next_token() != 0) {
+        sem_exit_scope();
+        return 1;
       }
     }
-
-    //Must close with DEDENT
-    if (current_token.type != TOKEN_DEDENT)
-      return 2;
-
-    //Consume DEDENT and fetch next token
-    if (next_token () != 0)
-      return 1;
-
-    sem_exit_scope();
-    return 0;
-  } else if (is_statement_start(current_token.type)) {
-    //Single-line statement (def halfLength(...) = length / 2.0)
-    if (sem_enter_scope() != 0)
-      return ERR_INTERNAL;
-    if (sem_push_params_to_scope() != 0)
-      return ERR_INTERNAL;
-
-    result = parse_statement();
-    sem_exit_scope();
-    return result;
   }
-  return 2;
+
+  // Must close with DEDENT
+  if (current_token.type != TOKEN_DEDENT) {
+    sem_exit_scope();
+    return 2;
+  }
+
+  // Consume DEDENT and fetch next token
+  if (next_token() != 0) {
+    sem_exit_scope();
+    return 1;
+  }
+
+  sem_exit_scope();
+  return 0;
 }
 
 /*
- *Parses while loop: while condition do \n body
+ * Parses a single-line function body (forbids val, var, return, if, while, assignment)
+ */
+static int parse_single_line_body(void) {
+  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR ||
+      current_token.type == TOKEN_KW_RETURN || current_token.type == TOKEN_KW_IF ||
+      current_token.type == TOKEN_KW_WHILE ||
+      (current_token.type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_ASSIGN)) {
+    return 2;
+  }
+
+  if (sem_enter_scope() != 0)
+    return ERR_INTERNAL;
+  if (sem_push_params_to_scope() != 0)
+    return ERR_INTERNAL;
+
+  int result = parse_statement();
+  sem_exit_scope();
+  return result;
+}
+
+/*
+ * Parses while loop: while condition do \n INDENT body
  */
 static int parse_while(void) {
   int result;
 
-  //Fetch first token of condition
   if (next_token() != 0)
     return 1;
 
@@ -346,15 +369,18 @@ static int parse_while(void) {
   if (result != 0)
     return result;
 
-  //Check "do" keyword
   if (current_token.type != TOKEN_KW_DO)
     return 2;
 
-  if (next_token () != 0)
+  if (next_token() != 0)
     return 1;
 
+  // Mandatory newline before indented body
+  if (current_token.type != TOKEN_NEWLINE)
+    return 2;
+
   while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
+    if (next_token() != 0)
       return 1;
   }
 
@@ -362,13 +388,11 @@ static int parse_while(void) {
 }
 
 /*
- *Parses if-then-else statement: if condition then \n body1 else \n body2
+ * Parses if-then-else statement: if condition then \n INDENT body1 else \n INDENT body2
  */
-static int parse_if(void)
-{
+static int parse_if(void) {
   int result;
 
-  //Fetch first token of condition
   if (next_token() != 0)
     return 1;
 
@@ -376,15 +400,18 @@ static int parse_if(void)
   if (result != 0)
     return result;
 
-  //Check "then" keyword
   if (current_token.type != TOKEN_KW_THEN)
     return 2;
 
-  if (next_token () != 0)
+  if (next_token() != 0)
     return 1;
 
+  // Mandatory newline before indented then-block
+  if (current_token.type != TOKEN_NEWLINE)
+    return 2;
+
   while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
+    if (next_token() != 0)
       return 1;
   }
 
@@ -392,15 +419,18 @@ static int parse_if(void)
   if (result != 0)
     return result;
 
-  //Check mandatory "else" keyword
   if (current_token.type != TOKEN_KW_ELSE)
     return 2;
 
-  if (next_token () != 0)
+  if (next_token() != 0)
     return 1;
 
+  // Mandatory newline before indented else-block
+  if (current_token.type != TOKEN_NEWLINE)
+    return 2;
+
   while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
+    if (next_token() != 0)
       return 1;
   }
 
@@ -899,7 +929,7 @@ static int parse_function(bool is_main) {
       }
   }
 
-  //Semantic validation for @main function
+  // Semantic validation for @main function
   if (is_main) {
     result = sem_check_main(param_count, return_type);
     if (result != 0) {
@@ -908,31 +938,29 @@ static int parse_function(bool is_main) {
     }
   }
 
-  //Register function in global scope (unless it is @main, which was already counted)
-  if (!is_main) {
-    result = sem_define_func(func_name, param_count, return_type);
-    free(func_name);
-    if (result != 0)
-      return result;
-  } else {
-    free(func_name);
-  }
+  // Register every function (including @main) in global scope
+  result = sem_define_func_full(func_name, is_main, return_type != TOKEN_NONE, return_type);
+  free(func_name);
+  if (result != 0)
+    return result;
 
-  //Mandatory "="
+  // Mandatory "="
   if (current_token.type != TOKEN_ASSIGN)
     return 2;
 
-  //Fetch first token of function body
+  // Fetch first token of function body
   if (next_token() != 0)
     return 1;
 
-  //Skip newlines before body statements
-  while (current_token.type == TOKEN_NEWLINE) {
+  if (current_token.type == TOKEN_NEWLINE) {
+    while (current_token.type == TOKEN_NEWLINE) {
       if (next_token() != 0)
         return 1;
     }
+    return parse_block();
+  }
 
-  return parse_block();
+  return parse_single_line_body();
 }
 
 int parse(void) {
@@ -964,29 +992,22 @@ int parse(void) {
     return result;
   }
 
-  //Main parser loop
+  // Main parser loop
   while (current_token.type != TOKEN_EOF) {
     if (current_token.type == TOKEN_NEWLINE) {
-      //skip empty lines
+      // Skip empty lines
       if (next_token() != 0) {
-        codegen_abort();
-        sem_cleanup();
-        return 1;
-      }
-    } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
-      //Semantic error 4: multiple @main definitions
-      if (main_count > 0) {
         codegen_abort();
         sem_cleanup();
         ts_free();
-        return 4;
+        return 1;
       }
-      main_count++;
-
-      //Fetch next token (can be "def" directly or on the next line)
+    } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
+      // Fetch next token (can be "def" directly or on the next line)
       if (next_token() != 0) {
         codegen_abort();
         sem_cleanup();
+        ts_free();
         return 1;
       }
 
@@ -994,6 +1015,7 @@ int parse(void) {
         if (next_token() != 0) {
           codegen_abort();
           sem_cleanup();
+          ts_free();
           return 1;
         }
       }
@@ -1004,6 +1026,15 @@ int parse(void) {
         ts_free();
         return 2;
       }
+
+      // Semantic error 4: multiple @main definitions (checked after valid @main def syntax)
+      if (main_count > 0) {
+        codegen_abort();
+        sem_cleanup();
+        ts_free();
+        return 4;
+      }
+      main_count++;
 
       result = parse_function(true);
       if (result != 0) {
@@ -1028,7 +1059,7 @@ int parse(void) {
     }
   }
 
-  //Semantic error 3: missing mandatory @main function
+  // Semantic error 3: missing mandatory @main function
   if (main_count == 0) {
     codegen_abort();
     sem_cleanup();
@@ -1036,7 +1067,7 @@ int parse(void) {
     return 3;
   }
 
-  //Validate that all called functions exist (Error 3) and have matching param count (Error 5)
+  // Validate that all called functions exist (Error 3) and have matching param count (Error 5)
   result = sem_validate_pending_calls();
   if (result != 0) {
     codegen_abort();
@@ -1045,7 +1076,7 @@ int parse(void) {
     return result;
   }
 
-  //Clean up semantic analyzer and print the complete generated program to stdout
+  // Clean up semantic analyzer and print the complete generated program to stdout
   sem_cleanup();
   ts_free();
   codegen_program_finish();
