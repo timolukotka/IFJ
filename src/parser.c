@@ -1,7 +1,12 @@
-/* Project IFJ26, Author: Matus Heldi (xheldim00) */
+/**
+ * @file parser.c
+ * @brief Three-pass LL parser, type inference and IFJcode26 codegen driver.
+ * Project: IFJ26 Compiler
+ * @author Matus Heldi <xheldim00>
+ */
 
 #include <stdio.h>
-#include  <stdlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "parser.h"
 #include "scanner.h"
@@ -9,972 +14,1540 @@
 #include "express.h"
 #include "codegen.h"
 
-//Global variable storing the currently processed token
-static Token current_token;
-
-/*
- *Fetches the next token from scanner while freeing the previous one
+/**
+ * @brief Buffered token array and read cursor for multi-pass parsing.
  */
-static int next_token(void) {
-  token_free (&current_token);
-  return get_next_token(&current_token);
-}
+typedef struct {
+  Token *items;
+  size_t count;
+  size_t cap;
+  size_t pos;
+} TokenStream;
 
-static int parse_statement(void);
-static int parse_arguments(int *arg_count);
-
-/*
- *Checks if the given token represents a valid IFJ26 data type
+/**
+ * @brief Execution pass mode shared across statement and block helpers.
  */
-static int is_type(TokenType type) {
-  return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE || type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
-}
+typedef enum {
+  MODE_SYNTAX = 0,
+  MODE_INFER,
+  MODE_CODEGEN
+} PassMode;
 
-/*
- *Checks if the given token represents a literal value
+/**
+ * @brief Formal parameter record parsed during Pass 1.
  */
-static int is_literal(TokenType type) {
-  return (type == TOKEN_LIT_INT || type == TOKEN_LIT_DOUBLE || type == TOKEN_LIT_STRING);
-}
+typedef struct {
+  char *name;
+  TokenType type;
+} ParamDecl;
 
-/*
- *Checks if the given token represents a relational operator
+/**
+ * @brief Function header info and token boundaries of its body.
  */
-static int is_relop(TokenType type) {
-  return (type == TOKEN_LT || type == TOKEN_LTE || type == TOKEN_GT || type == TOKEN_GTE || type == TOKEN_EQ || type == TOKEN_NEQ);
-}
+typedef struct {
+  char *name;
+  bool is_main;
+  bool has_explicit_ret;
+  TokenType ret_tok;
+  ParamDecl *params;
+  int param_cnt;
+  int param_cap;
+  bool is_single_line;
+  size_t body_start;
+  size_t body_end;
+} FuncDecl;
 
-/*
- *Checks if the given token can start a statement
+/**
+ * @brief Return status and trailing expression type of a parsed block.
  */
-static int is_statement_start(TokenType type) {
-  return (type == TOKEN_KW_VAL || type == TOKEN_KW_VAR || type == TOKEN_KW_RETURN || type == TOKEN_IDENTIFIER || type == TOKEN_KW_WHILE || type == TOKEN_KW_IF || is_literal(type) || type == TOKEN_LPAREN);
-}
+typedef struct {
+  bool definitely_returns;
+  sym_data_type_t implicit_type;
+} BlockInfo;
 
-/*
- *Checks if the given token represents an arithmetic operator
+/**
+ * @brief Dynamic list of all user functions found in Pass 1.
  */
-static int is_arithmetic(TokenType type) {
-  return (type == TOKEN_PLUS || type == TOKEN_MINUS || type == TOKEN_MUL || type == TOKEN_DIV);
-}
+typedef struct {
+  FuncDecl *items;
+  int count;
+  int cap;
+} FuncList;
 
-/*
- *Fetches the next token and verifies its type
- *Returns 0 (success), 1 (lexical error), 2 (syntax error)
+/** @brief Token buffer for the whole input program. */
+static TokenStream ts = { NULL, 0, 0, 0 };
+
+/** @brief Collected functions used across Pass 1, 2 and 3. */
+static FuncList funcs = { NULL, 0, 0 };
+
+/**
+ * @brief Appends one token to the TokenStream buffer.
+ *
+ * @param tok Token to append (ownership moves into ts).
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on realloc failure.
  */
-int check_next_token(TokenType expected_type) {
-  if (next_token() != 0) {
-      return 1;
-    }
-
-  if (current_token.type != expected_type) {
-      return 2;
-    }
-  return 0;
-}
-
-/*
- *Parses the mandatory program prolog "import ifj26.*\n"
- */
-int parse_prolog(void) {
-  int result;
-
-  if (current_token.type != TOKEN_KW_IMPORT)
-      return 2;
-
-  result = check_next_token(TOKEN_IDENTIFIER);
-  if (result != 0)
-    return result;
-
-  if (strcmp(current_token.value.str_val, "ifj26") != 0)
-      return 2;
-
-  result = check_next_token(TOKEN_DOT);
-  if (result != 0)
-    return result;
-
-  result = check_next_token(TOKEN_MUL);
-  if (result != 0)
-    return result;
-
-  result = check_next_token(TOKEN_NEWLINE);
-  if (result != 0)
-    return result;
-
-  //Fetch the next token to prepare for further parsing stages
-  if (next_token () != 0)
-    return 1;
-
-  return 0;
-}
-
-/*
- *Parses formal parameters: ( [id : Type (, id : Type)* [,] ] )
- */
-static int parse_params(int *param_count) {
-  int result;
-  *param_count = 0;
-  sem_clear_params();
-
-  //Empty parameter list: ()
-  if (current_token.type == TOKEN_RPAREN) {
-    return 0;
-  }
-
-  while (1) {
-    //Check parameter identifier
-    if (current_token.type != TOKEN_IDENTIFIER)
-      return 2;
-
-    char param_name[128];
-    strncpy(param_name, current_token.value.str_val, sizeof(param_name) - 1);
-    param_name[sizeof(param_name) - 1] = '\0';
-
-    //Check ";"
-    result = check_next_token(TOKEN_COLON);
-    if (result != 0)
-      return result;
-
-    //Check parameter type
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    if (!is_type(current_token.type))
-      return 2;
-
-    TokenType param_type = current_token.type;
-    result = sem_add_param(param_name, param_type);
-    if (result != 0)
-      return result;
-
-    (*param_count)++;
-
-    //Fetch next token after type
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    if (current_token.type == TOKEN_COMMA) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-
-      //Allow optional trailing comma before ")"
-      if (current_token.type == TOKEN_RPAREN) {
-        return 0;
-      }
-    } else if (current_token.type == TOKEN_RPAREN) {
-      return 0;
-    } else {
-      return 2;
-    }
-  }
-}
-
-/*
- *Parses realtional condition: (literal | id) RELOP (literal | id)
- */
-static int parse_condition(void) {
-  //Left operand
-  if (current_token.type == TOKEN_IDENTIFIER) {
-    int res = sem_check_var_use(current_token.value.str_val);
-    if (res != 0)
-      return res;
-  } else if (!is_literal(current_token.type)) {
-    return 2;
-  }
-
-  //Relational operator
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  if (!is_relop(current_token.type))
-    return 2;
-
-  //Right operand
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  if (current_token.type == TOKEN_IDENTIFIER) {
-    int res = sem_check_var_use(current_token.value.str_val);
-    if (res != 0)
-      return res;
-  } else if (!is_literal(current_token.type)) {
-    return 2;
-  }
-
-  //Fetch token after condition ("do" or "then")
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  return 0;
-}
-
-/*
- *Parses a block of statements delimited by INDENT and DEDENT or a single-line statement
- */
-static int parse_block(void)
-{
-  int result;
-
-  if (current_token.type == TOKEN_INDENT) {
-    //Indented multi_line block
-    if (sem_enter_scope() != 0)
+static int ts_append(Token tok) {
+  if (ts.count >= ts.cap) {
+    size_t new_cap = ts.cap == 0 ? 128 : ts.cap * 2;
+    Token *new_items = realloc(ts.items, sizeof(Token) * new_cap);
+    if (new_items == NULL) {
       return ERR_INTERNAL;
-
-    if (sem_push_params_to_scope() != 0)
-      return ERR_INTERNAL;
-
-    if (next_token () != 0)
-      return 1;
-
-    //Skip empty lines at the start of the block
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (next_token () != 0)
-        return 1;
     }
+    ts.items = new_items;
+    ts.cap = new_cap;
+  }
+  ts.items[ts.count++] = tok;
+  return ERR_OK;
+}
 
-    //Parse statements until DEDENT or EOF
-    while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-      result = parse_statement();
-      if (result != 0)
-        return result;
+/**
+ * @brief Frees all buffered tokens and resets the TokenStream.
+ */
+static void ts_free(void) {
+  for (size_t i = 0; i < ts.count; i++) {
+    token_free(&ts.items[i]);
+  }
+  free(ts.items);
+  ts.items = NULL;
+  ts.count = 0;
+  ts.cap = 0;
+  ts.pos = 0;
+}
 
-      //Skip empty lines between statements
-      while (current_token.type == TOKEN_NEWLINE) {
-        if (next_token () != 0)
-          return 1;
-      }
+/**
+ * @brief Frees the collected function list and all parameter strings.
+ */
+static void funcs_free(void) {
+  for (int i = 0; i < funcs.count; i++) {
+    free(funcs.items[i].name);
+    for (int j = 0; j < funcs.items[i].param_cnt; j++) {
+      free(funcs.items[i].params[j].name);
     }
+    free(funcs.items[i].params);
+  }
+  free(funcs.items);
+  funcs.items = NULL;
+  funcs.count = 0;
+  funcs.cap = 0;
+}
 
-    //Must close with DEDENT
-    if (current_token.type != TOKEN_DEDENT)
-      return 2;
+/**
+ * @brief Finds a parsed function declaration by name.
+ *
+ * @param name Function identifier.
+ * @return Pointer into funcs.items, or NULL if not found.
+ */
+static FuncDecl *find_func_decl(const char *name) {
+  for (int i = 0; i < funcs.count; i++) {
+    if (strcmp(funcs.items[i].name, name) == 0) {
+      return &funcs.items[i];
+    }
+  }
+  return NULL;
+}
 
-    //Consume DEDENT and fetch next token
-    if (next_token () != 0)
-      return 1;
-
-    sem_exit_scope();
-    return 0;
-  } else if (is_statement_start(current_token.type)) {
-    //Single-line statement (def halfLength(...) = length / 2.0)
-    if (sem_enter_scope() != 0)
+/**
+ * @brief Adds a completed FuncDecl to the global funcs array.
+ *
+ * @param decl Function declaration to store by value.
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on realloc failure.
+ */
+static int add_func_decl(FuncDecl *decl) {
+  if (funcs.count >= funcs.cap) {
+    int new_cap = funcs.cap == 0 ? 16 : funcs.cap * 2;
+    FuncDecl *new_items = realloc(funcs.items, sizeof(FuncDecl) * new_cap);
+    if (new_items == NULL) {
       return ERR_INTERNAL;
-    if (sem_push_params_to_scope() != 0)
+    }
+    funcs.items = new_items;
+    funcs.cap = new_cap;
+  }
+  funcs.items[funcs.count++] = *decl;
+  return ERR_OK;
+}
+
+/**
+ * @brief Appends a formal parameter to a temporary FuncDecl.
+ *
+ * @param f Target function declaration.
+ * @param name Parameter name.
+ * @param type Parameter type token.
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on allocation failure.
+ */
+static int func_add_param(FuncDecl *f, const char *name, TokenType type) {
+  if (f->param_cnt >= f->param_cap) {
+    int new_cap = f->param_cap == 0 ? 8 : f->param_cap * 2;
+    ParamDecl *new_arr = realloc(f->params, sizeof(ParamDecl) * new_cap);
+    if (new_arr == NULL) {
       return ERR_INTERNAL;
-
-    result = parse_statement();
-    sem_exit_scope();
-    return result;
+    }
+    f->params = new_arr;
+    f->param_cap = new_cap;
   }
-  return 2;
-}
-
-/*
- *Parses while loop: while condition do \n body
- */
-static int parse_while(void) {
-  int result;
-
-  //Fetch first token of condition
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  result = parse_condition();
-  if (result != 0)
-    return result;
-
-  //Check "do" keyword
-  if (current_token.type != TOKEN_KW_DO)
-    return 2;
-
-  if (next_token () != 0)
-    return 1;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
-      return 1;
-  }
-
-  return parse_block();
-}
-
-/*
- *Parses if-then-else statement: if condition then \n body1 else \n body2
- */
-static int parse_if(void)
-{
-  int result;
-
-  //Fetch first token of condition
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  result = parse_condition();
-  if (result != 0)
-    return result;
-
-  //Check "then" keyword
-  if (current_token.type != TOKEN_KW_THEN)
-    return 2;
-
-  if (next_token () != 0)
-    return 1;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
-      return 1;
-  }
-
-  result = parse_block();
-  if (result != 0)
-    return result;
-
-  //Check mandatory "else" keyword
-  if (current_token.type != TOKEN_KW_ELSE)
-    return 2;
-
-  if (next_token () != 0)
-    return 1;
-
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token () != 0)
-      return 1;
-  }
-
-  return parse_block();
-}
-
-/*
- *Parses variable definition: (val | var) id [: Type] = (function_call | expression)
- */
-static int parse_var_def(void) {
-  int result;
-  bool is_val = (current_token.type == TOKEN_KW_VAL);
-  char *var_name = NULL;
-  TokenType var_type = TOKEN_NONE;
-  //Check variable identifier
-  result = check_next_token(TOKEN_IDENTIFIER);
-  if (result != 0)
-    return result;
-  var_name = strdup(current_token.value.str_val);
-  if (var_name == NULL)
+  f->params[f->param_cnt].name = strdup(name);
+  if (f->params[f->param_cnt].name == NULL) {
     return ERR_INTERNAL;
-  //Fetch next token to check for optional type or "="
-  if (get_next_token(&current_token) != 0) {
-    free(var_name);
-    return 1;
   }
-  //Optional type [: Type]
-  if (current_token.type == TOKEN_COLON) {
-    if (get_next_token(&current_token) != 0) {
-      free(var_name);
-      return 1;
-    }
-    if (!is_type(current_token.type)) {
-      free(var_name);
-      return 2;
-    }
-    var_type = current_token.type;
-    if (get_next_token(&current_token) != 0) {
-      free(var_name);
-      return 1;
-    }
-  }
-  //Mandatory "="
-  if (current_token.type != TOKEN_ASSIGN) {
-    free(var_name);
-    return 2;
-  }
-  //Fetch first token of right-hand side
-  if (get_next_token(&current_token) != 0) {
-    free(var_name);
-    return 1;
-  }
-  sym_data_type_t expr_type;
-  sym_data_t *func_sym = NULL;
-  if (current_token.type == TOKEN_IDENTIFIER) {
-    func_sym = symtable_search(sem_get_symtable(), current_token.value.str_val);
-    if (func_sym != NULL && func_sym->kind != SYMBOL_FUNC) {
-      func_sym = NULL;
-    }
-  }
-  if (func_sym != NULL) {
-    //Right-hand side is a function call: func(args)
-    char *func_name = strdup(current_token.value.str_val);
-    if (func_name == NULL) {
-      free(var_name);
-      return ERR_INTERNAL;
-    }
-    if (get_next_token(&current_token) != 0) {
-      free(var_name);
-      free(func_name);
-      return 1;
-    }
-    if (current_token.type != TOKEN_LPAREN) {
-      free(var_name);
-      free(func_name);
-      return 2;
-    }
-    if (get_next_token(&current_token) != 0) {
-      free(var_name);
-      free(func_name);
-      return 1;
-    }
-    int arg_count = 0;
-    result = parse_arguments(&arg_count);
-    if (result != 0) {
-      free(var_name);
-      free(func_name);
-      return result;
-    }
-    result = sem_check_func_call(func_name, arg_count);
-    free(func_name);
-    if (result != 0) {
-      free(var_name);
-      return result;
-    }
-    expr_type = func_sym->data_type;
-    if (get_next_token(&current_token) != 0) {
-      free(var_name);
-      return 1;
-    }
-  } else {
-    //Right-hand side is an arithmetic/relational expression
-    ExprResult expr_res;
-    result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
-    if (result != 0) {
-      free(var_name);
-      return result;
-    }
-    expr_type = expr_res.type;
-  }
-  if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-    free(var_name);
-    return 2;
-  }
-  //Type compatibility check (Error 6) or type inference
-  sym_data_type_t final_type = expr_type;
-  if (var_type != TOKEN_NONE) {
-    sym_data_type_t explicit_type = sem_token_to_sym_type(var_type);
-    result = sem_check_type_compatibility(explicit_type, expr_type);
-    if (result != 0) {
-      free(var_name);
-      return result; // Error 6: type mismatch
-    }
-    final_type = explicit_type;
-  }
-  //Semantic registration of variable and redefinition check (Error 4)
-  result = sem_define_var(var_name, is_val, final_type);
-  free(var_name);
-  if (result != 0)
-    return result;
-  //Fetch next token for subsequent statements
-  if (get_next_token(&current_token) != 0)
-    return 1;
-  return 0;
+  f->params[f->param_cnt].type = type;
+  f->param_cnt++;
+  return ERR_OK;
 }
 
-/*
- *Parses return statement: return [expression | function_call]
+/**
+ * @brief Frees a partially built FuncDecl on Pass 1 error paths.
+ *
+ * @param f Temporary FuncDecl to clean up.
  */
-static int parse_return(void) {
-  int result;
-  //Fetch token after "return"
-  if (get_next_token(&current_token) != 0)
-    return 1;
-  //If there is an expression/value or function call
-  if (current_token.type != TOKEN_NEWLINE) {
-    sym_data_t *func_sym = NULL;
-    if (current_token.type == TOKEN_IDENTIFIER) {
-      func_sym = symtable_search(sem_get_symtable(), current_token.value.str_val);
-      if (func_sym != NULL && func_sym->kind != SYMBOL_FUNC) {
-        func_sym = NULL;
-      }
-    }
-    if (func_sym != NULL) {
-      char *func_name = strdup(current_token.value.str_val);
-      if (func_name == NULL)
-        return ERR_INTERNAL;
-      if (get_next_token(&current_token) != 0) {
-        free(func_name);
-        return 1;
-      }
-      if (current_token.type != TOKEN_LPAREN) {
-        free(func_name);
-        return 2;
-      }
-      if (get_next_token(&current_token) != 0) {
-        free(func_name);
-        return 1;
-      }
-      int arg_count = 0;
-      result = parse_arguments(&arg_count);
-      if (result != 0) {
-        free(func_name);
-        return result;
-      }
-      result = sem_check_func_call(func_name, arg_count);
-      free(func_name);
-      if (result != 0)
-        return result;
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    } else {
-      ExprResult expr_res;
-      result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
-      if (result != 0)
-        return result;
-    }
-    if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF)
-      return 2;
+static void free_func_decl_temp(FuncDecl *f) {
+  free(f->name);
+  for (int i = 0; i < f->param_cnt; i++) {
+    free(f->params[i].name);
   }
-  //Fetch next token for following statements
-  if (get_next_token(&current_token) != 0)
-    return 1;
-  return 0;
+  free(f->params);
 }
 
-/*
- *Parses argument list for function call: ( [ (literal | id) (, (literal | id))* [,] ] )
+/**
+ * @brief Returns the current token without moving the cursor.
+ *
+ * @return Pointer to current Token (clamped to EOF).
  */
-static int parse_arguments(int *arg_count) {
-  //Empty arguments list: ()
-  if (current_token.type == TOKEN_RPAREN) {
-    return 0;
+static const Token *ts_cur(void) {
+  if (ts.pos < ts.count) {
+    return &ts.items[ts.pos];
   }
+  return &ts.items[ts.count - 1];
+}
 
-  while (1)
-    {
-      //Arguments must be literal or v variable identifier
-      if (is_literal (current_token.type)) {
-        (*arg_count)++;
-      } else if (current_token.type == TOKEN_IDENTIFIER) {
-        //Semantic check: variable used as argument must exist (Error 3)
-        int res = sem_check_var_use(current_token.value.str_val);
-        if (res != 0)
-          return res;
-        (*arg_count)++;
-      } else {
-        return 2;
-      }
+/**
+ * @brief Looks ahead by offset tokens without moving the cursor.
+ *
+ * @param offset Number of tokens ahead of ts.pos.
+ * @return Pointer to lookahead Token (clamped to EOF).
+ */
+static const Token *ts_peek(size_t offset) {
+  if (ts.pos + offset < ts.count) {
+    return &ts.items[ts.pos + offset];
+  }
+  return &ts.items[ts.count - 1];
+}
 
-    //Fetch next token after argument
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    if (current_token.type == TOKEN_COMMA) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-
-      //Allow optional trailing comma before ")"
-      if (current_token.type == TOKEN_RPAREN) {
-        return 0;
-      }
-    } else if (current_token.type == TOKEN_RPAREN) {
-      return 0;
-    } else {
-      return 2;
-    }
+/**
+ * @brief Advances the TokenStream cursor by one token.
+ */
+static void ts_adv(void) {
+  if (ts.pos + 1 < ts.count) {
+    ts.pos++;
   }
 }
 
-/*
- *Parses statement starting with identifier: assignment or function call or standalone identifier
+/**
+ * @brief Reads all tokens from scanner into ts and resets cursor to start.
+ *
+ * @return ERR_OK on success, ERR_LEX (1), or ERR_INTERNAL (99).
  */
-static int parse_id_statement(void) {
-  int result;
-  char *id_name = strdup(current_token.value.str_val);
-  if (id_name == NULL)
+static int ts_tokenize_all(void) {
+  scanner_init();
+  for (;;) {
+    Token tok;
+    tok.type = TOKEN_NONE;
+    tok.value.str_val = NULL;
+    int rc = get_next_token(&tok);
+    if (rc != 0) {
+      token_free(&tok);
+      return rc;
+    }
+    int app_rc = ts_append(tok);
+    if (app_rc != ERR_OK) {
+      token_free(&tok);
+      return app_rc;
+    }
+    if (tok.type == TOKEN_EOF) {
+      break;
+    }
+  }
+  ts.pos = 0;
+  return ERR_OK;
+}
+
+/**
+ * @brief Allocates and builds the mangled codegen name (e.g. "x$2") for a variable.
+ *
+ * @param name Source variable name.
+ * @param out_cg_name Output heap-allocated codegen name (caller frees).
+ * @return ERR_OK, ERR_SEM_UNDEF (3), ERR_SEM_TYPE (6), or ERR_INTERNAL (99).
+ */
+static int get_cg_var_alloc(const char *name, char **out_cg_name) {
+  size_t need = strlen(name) + 32;
+  char *buf = malloc(need);
+  if (buf == NULL) {
     return ERR_INTERNAL;
+  }
+  int rc = sem_get_var_cg_name(name, buf, need);
+  if (rc != ERR_OK) {
+    free(buf);
+    return rc;
+  }
+  *out_cg_name = buf;
+  return ERR_OK;
+}
 
-  //Fetch token after identifier can be "=", "(", EOL (standalone expression)
-  if (get_next_token(&current_token) != 0) {
-    free(id_name);
-    return 1;
+/**
+ * @brief Parses an expression via express.h according to the current pass mode.
+ *
+ * @param mode Pass mode (syntax only, infer, or codegen).
+ * @param out Populated expression result (type and constness).
+ * @return ERR_OK or parser/semantic error code.
+ */
+static int parse_expr(PassMode mode, ExprResult *out) {
+  sym_table_t *st = (mode == MODE_SYNTAX) ? NULL : sem_get_symtable();
+  bool emit = (mode == MODE_CODEGEN);
+  return parse_expression_tokens(ts.items, ts.count, &ts.pos, st, emit, out);
+}
+
+static int infer_function(FuncDecl *f);
+static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out);
+static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret);
+static int parse_rhs(PassMode mode, sym_data_type_t *out_type);
+
+/**
+ * @brief Checks if the token is a valid IFJ26 data type keyword.
+ *
+ * @param type Token type to test.
+ * @return True for Int, Double, String or Unit.
+ */
+static bool is_type_tok(TokenType type) {
+  return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE ||
+          type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
+}
+
+/**
+ * @brief Checks whether a token ends a simple statement.
+ *
+ * @param t Token type to check.
+ * @return True for newline, semicolon, dedent or EOF.
+ */
+static bool is_stmt_end(TokenType t) {
+  return (t == TOKEN_NEWLINE || t == TOKEN_SEMICOLON || t == TOKEN_DEDENT || t == TOKEN_EOF);
+}
+
+/**
+ * @brief Parses a single statement (val/var, return, if, while, assign, call or expr).
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param keep_value True if trailing expression value should stay on stack in codegen.
+ * @param out_returned Set to true if statement guarantees a return on all paths.
+ * @param out_val_type Set to value type for expression statements.
+ * @return ERR_OK on success or compiler error code.
+ */
+static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
+                      bool *out_returned, sym_data_type_t *out_val_type) {
+  *out_returned = false;
+  *out_val_type = TYPE_UNIT;
+  const Token *tok = ts_cur();
+
+  if (tok->type == TOKEN_KW_VAL || tok->type == TOKEN_KW_VAR) {
+    bool is_val = (tok->type == TOKEN_KW_VAL);
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_IDENTIFIER) {
+      return ERR_SYNTAX;
+    }
+    const char *var_name = ts_cur()->value.str_val;
+    ts_adv();
+
+    bool has_type = false;
+    TokenType var_tok_type = TOKEN_NONE;
+    if (ts_cur()->type == TOKEN_COLON) {
+      ts_adv();
+      if (!is_type_tok(ts_cur()->type)) {
+        return ERR_SYNTAX;
+      }
+      has_type = true;
+      var_tok_type = ts_cur()->type;
+      ts_adv();
+    }
+
+    if (ts_cur()->type != TOKEN_ASSIGN) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    sym_data_type_t rhs_type = TYPE_UNIT;
+    int rc = parse_rhs(mode, &rhs_type);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode != MODE_SYNTAX) {
+      if (rhs_type == TYPE_BOOL) {
+        return ERR_SEM_TYPE;
+      }
+
+      sym_data_type_t final_type = rhs_type;
+      if (has_type) {
+        sym_data_type_t explicit_t = sem_token_to_sym_type(var_tok_type);
+        rc = sem_check_type_compatibility(explicit_t, rhs_type);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+        if (mode == MODE_CODEGEN && explicit_t == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+          gen_int2floats();
+        }
+        final_type = explicit_t;
+      }
+
+      rc = sem_define_var(var_name, is_val, final_type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+
+      if (mode == MODE_CODEGEN) {
+        char *cg_name = NULL;
+        rc = get_cg_var_alloc(var_name, &cg_name);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+        codegen_var_define(cg_name);
+        free(cg_name);
+      }
+    }
+    return ERR_OK;
   }
 
-  if (current_token.type == TOKEN_ASSIGN) {
-    //Semantic check: must exist (Error 3) and must be mutable (Error 7)
-    result = sem_check_assignment(id_name);
-    if (result != 0) {
-      free(id_name);
-      return result;
+  if (tok->type == TOKEN_KW_RETURN) {
+    ts_adv();
+    bool has_expr = !is_stmt_end(ts_cur()->type);
+    sym_data_type_t rhs_type = TYPE_UNIT;
+
+    if (has_expr) {
+      int rc = parse_rhs(mode, &rhs_type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
     }
 
-    sym_data_t *sym = symtable_search(sem_get_symtable(), id_name);
-    sym_data_type_t target_type = sym ? sym->data_type : TYPE_INT;
-    free(id_name);
+    if (mode != MODE_SYNTAX) {
+      if (!cur_fn->has_explicit_ret) {
+        return ERR_SEM_TYPE; // return not allowed without explicit return type
+      }
+      sym_data_type_t expected_ret = sem_token_to_sym_type(cur_fn->ret_tok);
 
-    //Assigment: id = expression (x = 42, x = i + 1, x = readInt())
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    ExprResult expr_res;
-    result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
-    if (result != 0)
-      return result;
-
-    //Type compatibility check (Error 6)
-    result = sem_check_type_compatibility(target_type, expr_res.type);
-    if (result != 0)
-      return result;
-
-    //Statement must end with EOL
-    if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF)
-      return 2;
-
-    if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-
-    return 0;
-  } else if (current_token.type == TOKEN_LPAREN) {
-    //Standalone function call: id(args) print(result)
-    if (get_next_token(&current_token) != 0) {
-      free(id_name);
-      return 1;
-    }
-
-    int arg_count = 0;
-    result = parse_arguments(&arg_count);
-    if (result != 0) {
-      free(id_name);
-      return result;
-    }
-
-    result = sem_check_func_call(id_name, arg_count);
-    free(id_name);
-    if (result != 0)
-      return result;
-
-    //Statement can end with EOL, DEDENT or EOF
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    } else if (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-      return 2;
-    }
-
-    return 0;
-  } else if (current_token.type == TOKEN_NEWLINE) {
-    //Check that standalone variable expression is defined (Error 3)
-    result = sem_check_var_use(id_name);
-    free(id_name);
-    if (result != 0)
-      return result;
-
-    //Standalone identifier expression (implicit return: result\n)
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    return 0;
-  } else if (is_arithmetic(current_token.type)) {
-    //Check that variable in expression is defined (Error 3)
-    result = sem_check_var_use(id_name);
-    free(id_name);
-    if (result != 0)
-      return result;
-
-    while (is_arithmetic(current_token.type)) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-
-      if (is_literal(current_token.type)) {
-        if (get_next_token(&current_token) != 0)
-          return 1;
-      } else if (current_token.type == TOKEN_IDENTIFIER) {
-        if (get_next_token(&current_token) != 0)
-          return 1;
-
-        if (current_token.type == TOKEN_LPAREN) {
-          if (get_next_token(&current_token) != 0)
-            return 1;
-
-          int arg_count = 0;
-          result = parse_arguments(&arg_count);
-          if (result != 0)
-            return result;
-
-          if (get_next_token(&current_token) != 0)
-            return 1;
+      if (!has_expr) {
+        if (expected_ret != TYPE_UNIT) {
+          return ERR_SEM_OTHER; // Bare return only valid in : Unit functions
+        }
+        if (mode == MODE_CODEGEN) {
+          codegen_return_unit();
         }
       } else {
-        return 2;
+        if (rhs_type == TYPE_BOOL) {
+          return ERR_SEM_TYPE;
+        }
+        if (expected_ret == TYPE_UNIT) {
+          // Evaluate expression for side effects, discard, and return Unit
+          if (mode == MODE_CODEGEN) {
+            codegen_discard();
+            codegen_return_unit();
+          }
+        } else {
+          int rc = sem_check_type_compatibility(expected_ret, rhs_type);
+          if (rc != ERR_OK) {
+            return rc;
+          }
+          if (mode == MODE_CODEGEN) {
+            if (expected_ret == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+              gen_int2floats();
+            }
+            codegen_return_value();
+          }
+        }
       }
     }
 
-    if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF)
-      return 2;
-
-    if (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-
-    return 0;
+    *out_returned = true;
+    return ERR_OK;
   }
 
-  free(id_name);
-  return 2;
-}
-
-/*
- *Parses a single statement in function body
- */
-static int parse_statement(void) {
-  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR) {
-    return parse_var_def();
-  } else if (current_token.type == TOKEN_KW_RETURN) {
-    return parse_return();
-  } else if (current_token.type == TOKEN_IDENTIFIER) {
-    return parse_id_statement();
-  } else if (current_token.type == TOKEN_KW_WHILE) {
-    return parse_while();
-  } else if (current_token.type == TOKEN_KW_IF) {
-    return parse_if();
-  } else if (is_literal(current_token.type)) {
-      //Standalone literal expression (42 or ())
-    int result = check_next_token(TOKEN_NEWLINE);
-    if (result != 0)
-      return result;
-
-    if (get_next_token(&current_token) != 0)
-      return 1;
-
-    return 0;
-    } else if (current_token.type == TOKEN_LPAREN) {
-      //Standalone Unit literal written as ()
-      int result = check_next_token(TOKEN_RPAREN);
-      if (result != 0)
-        return result;
-
-      result = check_next_token(TOKEN_NEWLINE);
-      if (result != 0)
-        return result;
-
-      if (get_next_token(&current_token) != 0)
-        return 1;
-
-      return 0;
+  if (tok->type == TOKEN_KW_IF) {
+    ts_adv();
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
+    if (rc != ERR_OK) {
+      return rc;
     }
-  return 2;
+
+    if (mode != MODE_SYNTAX && cond.type != TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+
+    if (ts_cur()->type != TOKEN_KW_THEN) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    // Must have newline + INDENT after 'then'
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    int label_id = 0;
+    if (mode == MODE_CODEGEN) {
+      label_id = codegen_next_label_id();
+      codegen_if_start(label_id);
+    }
+
+    BlockInfo then_info;
+    rc = parse_block(mode, cur_fn, false, &then_info);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_KW_ELSE) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_if_else(label_id);
+    }
+
+    BlockInfo else_info;
+    rc = parse_block(mode, cur_fn, false, &else_info);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_if_end(label_id);
+    }
+
+    *out_returned = then_info.definitely_returns && else_info.definitely_returns;
+    *out_val_type = TYPE_UNIT;
+    return ERR_OK;
+  }
+
+  if (tok->type == TOKEN_KW_WHILE) {
+    ts_adv();
+
+    int label_id = 0;
+    if (mode == MODE_CODEGEN) {
+      label_id = codegen_next_label_id();
+      codegen_while_start(label_id);
+    }
+
+    ExprResult cond;
+    int rc = parse_expr(mode, &cond);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode != MODE_SYNTAX && cond.type != TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+
+    if (ts_cur()->type != TOKEN_KW_DO) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_NEWLINE) {
+      return ERR_SYNTAX;
+    }
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      return ERR_SYNTAX;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_while_cond(label_id);
+    }
+
+    BlockInfo body_info;
+    rc = parse_block(mode, cur_fn, false, &body_info);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode == MODE_CODEGEN) {
+      codegen_while_end(label_id);
+    }
+
+    *out_returned = false;
+    *out_val_type = TYPE_UNIT;
+    return ERR_OK;
+  }
+
+  if (tok->type == TOKEN_IDENTIFIER) {
+    if (ts_peek(1)->type == TOKEN_ASSIGN) {
+      const char *var_name = tok->value.str_val;
+      ts_adv(); // id
+      ts_adv(); // '='
+
+      sym_data_type_t rhs_type = TYPE_UNIT;
+      int rc = parse_rhs(mode, &rhs_type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+
+      if (mode != MODE_SYNTAX) {
+        rc = sem_check_assignment(var_name);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+        if (rhs_type == TYPE_BOOL) {
+          return ERR_SEM_TYPE;
+        }
+
+        sym_data_t *sym = symtable_search(sem_get_symtable(), var_name);
+        if (sym == NULL) {
+          return ERR_SEM_UNDEF;
+        }
+
+        rc = sem_check_type_compatibility(sym->data_type, rhs_type);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+
+        if (mode == MODE_CODEGEN) {
+          if (sym->data_type == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+            gen_int2floats();
+          }
+          char *cg_name = NULL;
+          rc = get_cg_var_alloc(var_name, &cg_name);
+          if (rc != ERR_OK) {
+            return rc;
+          }
+          gen_pops("LF", cg_name);
+          free(cg_name);
+        }
+      }
+      return ERR_OK;
+    }
+
+    if (ts_peek(1)->type == TOKEN_LPAREN) {
+      const char *fname = tok->value.str_val;
+      ts_adv();
+      sym_data_type_t ret_t = TYPE_UNIT;
+      int rc = parse_and_check_call(mode, fname, &ret_t);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+      if (mode == MODE_CODEGEN && !keep_value) {
+        codegen_discard();
+      }
+      *out_val_type = ret_t;
+      return ERR_OK;
+    }
+
+    // Expression starting with identifier
+    ExprResult info;
+    int rc = parse_expr(mode, &info);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+    if (mode != MODE_SYNTAX && info.type == TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+    if (mode == MODE_CODEGEN && !keep_value) {
+      codegen_discard();
+    }
+    *out_val_type = info.type;
+    return ERR_OK;
+  }
+
+  if (tok->type == TOKEN_LIT_INT || tok->type == TOKEN_LIT_DOUBLE ||
+      tok->type == TOKEN_LIT_STRING || tok->type == TOKEN_LPAREN) {
+    ExprResult info;
+    int rc = parse_expr(mode, &info);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+    if (mode != MODE_SYNTAX && info.type == TYPE_BOOL) {
+      return ERR_SEM_TYPE;
+    }
+    if (mode == MODE_CODEGEN && !keep_value) {
+      codegen_discard();
+    }
+    *out_val_type = info.type;
+    return ERR_OK;
+  }
+
+  return ERR_SYNTAX;
 }
 
-/*
- *Parses basic function header def id()
+/**
+ * @brief Parses call arguments starting at '(', checks types and emits stack pushes.
+ *
+ * @param mode Current pass mode.
+ * @param func_name Called function identifier.
+ * @param out_ret Set to return type of func_name.
+ * @return ERR_OK on success or compiler error code.
  */
-static int parse_function(bool is_main) {
-  int result;
-  int param_count = 0;
-  TokenType return_type = TOKEN_NONE;
-  char *func_name = NULL;
+static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret) {
+  // Assumes ts_cur() is at TOKEN_LPAREN
+  ts_adv();
 
-  //Check function identifier
-  result = check_next_token(TOKEN_IDENTIFIER);
-    if (result != 0)
-      return result;
+  sym_data_type_t *arg_types = NULL;
+  int arg_cnt = 0;
+  int arg_cap = 0;
 
-  func_name = strdup(current_token.value.str_val);
-  if (func_name == NULL)
+  if (ts_cur()->type != TOKEN_RPAREN) {
+    for (;;) {
+      sym_data_type_t arg_t = TYPE_INT;
+
+      if (ts_cur()->type == TOKEN_LIT_INT) {
+        arg_t = TYPE_INT;
+        if (mode == MODE_CODEGEN) {
+          gen_pushs_int((long long)ts_cur()->value.int_val);
+        }
+        ts_adv();
+      } else if (ts_cur()->type == TOKEN_LIT_DOUBLE) {
+        arg_t = TYPE_DOUBLE;
+        if (mode == MODE_CODEGEN) {
+          gen_pushs_float(ts_cur()->value.double_val);
+        }
+        ts_adv();
+      } else if (ts_cur()->type == TOKEN_LIT_STRING) {
+        arg_t = TYPE_STRING;
+        if (mode == MODE_CODEGEN) {
+          gen_pushs_string(ts_cur()->value.str_val);
+        }
+        ts_adv();
+      } else if (ts_cur()->type == TOKEN_LPAREN) {
+        ts_adv();
+        if (ts_cur()->type != TOKEN_RPAREN) {
+          free(arg_types);
+          return ERR_SYNTAX;
+        }
+        ts_adv();
+        arg_t = TYPE_UNIT;
+        if (mode == MODE_CODEGEN) {
+          codegen_push_unit();
+        }
+      } else if (ts_cur()->type == TOKEN_IDENTIFIER) {
+        const char *var_name = ts_cur()->value.str_val;
+        ts_adv();
+        if (mode != MODE_SYNTAX) {
+          int rc = sem_check_var_use(var_name);
+          if (rc != ERR_OK) {
+            free(arg_types);
+            return rc;
+          }
+          sym_data_t *sym = symtable_search(sem_get_symtable(), var_name);
+          if (sym == NULL) {
+            free(arg_types);
+            return ERR_SEM_UNDEF;
+          }
+          arg_t = sym->data_type;
+          if (mode == MODE_CODEGEN) {
+            char *cg_name = NULL;
+            rc = get_cg_var_alloc(var_name, &cg_name);
+            if (rc != ERR_OK) {
+              free(arg_types);
+              return rc;
+            }
+            gen_pushs_var("LF", cg_name);
+            free(cg_name);
+          }
+        }
+      } else {
+        free(arg_types);
+        return ERR_SYNTAX;
+      }
+
+      if (mode == MODE_CODEGEN && sem_func_exists(func_name)) {
+        sym_data_type_t expected_p = sem_get_func_param_type(func_name, arg_cnt);
+        if (expected_p == TYPE_DOUBLE && arg_t == TYPE_INT) {
+          gen_int2floats();
+        }
+      }
+
+      if (arg_cnt >= arg_cap) {
+        int new_cap = arg_cap == 0 ? 8 : arg_cap * 2;
+        sym_data_type_t *new_arr = realloc(arg_types, sizeof(sym_data_type_t) * new_cap);
+        if (new_arr == NULL) {
+          free(arg_types);
+          return ERR_INTERNAL;
+        }
+        arg_types = new_arr;
+        arg_cap = new_cap;
+      }
+      arg_types[arg_cnt++] = arg_t;
+
+      if (ts_cur()->type == TOKEN_COMMA) {
+        int comma_line = ts_cur()->line;
+        ts_adv();
+        if (ts_cur()->type == TOKEN_RPAREN) {
+          if (comma_line >= ts_cur()->line) {
+            free(arg_types);
+            return ERR_SYNTAX;
+          }
+          break;
+        }
+      } else if (ts_cur()->type == TOKEN_RPAREN) {
+        break;
+      } else {
+        free(arg_types);
+        return ERR_SYNTAX;
+      }
+    }
+  }
+
+  // Consume ')'
+  ts_adv();
+
+  if (mode == MODE_SYNTAX) {
+    free(arg_types);
+    *out_ret = TYPE_UNIT;
+    return ERR_OK;
+  }
+
+  int rc = sem_check_call_args(func_name, arg_types, arg_cnt);
+  free(arg_types);
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  if (mode == MODE_INFER && !sem_func_is_builtin(func_name)) {
+    InferState st = sem_get_func_infer_state(func_name);
+    if (st == INF_VISITING) {
+      return ERR_SEM_TYPE; // Recursion without explicit return type
+    }
+    if (st == INF_UNVISITED) {
+      FuncDecl *target = find_func_decl(func_name);
+      if (target == NULL) {
+        return ERR_INTERNAL;
+      }
+      rc = infer_function(target);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+  }
+
+  *out_ret = sem_get_func_ret_type(func_name);
+
+  if (mode == MODE_CODEGEN) {
+    codegen_call(func_name, arg_cnt, sem_func_is_builtin(func_name));
+  }
+
+  return ERR_OK;
+}
+
+/**
+ * @brief Parses right-hand side of a declaration, assignment or return.
+ *
+ * @param mode Current pass mode.
+ * @param out_type Set to type of the called function or expression.
+ * @return ERR_OK on success or compiler error code.
+ */
+static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
+  if (ts_cur()->type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_LPAREN) {
+    const char *fname = ts_cur()->value.str_val;
+    ts_adv();
+    return parse_and_check_call(mode, fname, out_type);
+  }
+  ExprResult info;
+  int rc = parse_expr(mode, &info);
+  if (rc != ERR_OK) {
+    return rc;
+  }
+  *out_type = info.type;
+  return ERR_OK;
+}
+
+/**
+ * @brief Checks if another statement follows after semicolons on the same line.
+ *
+ * @return True if at least one more statement follows on this line.
+ */
+static bool line_has_more_stmts_in_block(void) {
+  // Look ahead across semicolons to check if another statement follows in this block
+  if (ts_cur()->type != TOKEN_SEMICOLON) {
+    return false;
+  }
+  size_t off = 1;
+  while (ts_peek(off)->type == TOKEN_SEMICOLON) {
+    off++;
+  }
+  TokenType after = ts_peek(off)->type;
+  return after != TOKEN_NEWLINE && after != TOKEN_DEDENT && after != TOKEN_EOF;
+}
+
+/**
+ * @brief Parses an indented block delimited by INDENT and DEDENT.
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param is_func_body True for a top-level function body (scope managed by caller).
+ * @param out Populated block summary (return guarantee and last expression type).
+ * @return ERR_OK on success or compiler error code.
+ */
+static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out) {
+  out->definitely_returns = false;
+  out->implicit_type = TYPE_UNIT;
+
+  if (ts_cur()->type != TOKEN_INDENT) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  while (ts_cur()->type == TOKEN_NEWLINE) {
+    ts_adv();
+  }
+
+  // Empty block is illegal
+  if (ts_cur()->type == TOKEN_DEDENT || ts_cur()->type == TOKEN_EOF) {
+    return ERR_SYNTAX;
+  }
+
+  if (mode != MODE_SYNTAX && !is_func_body) {
+    if (sem_enter_scope() != ERR_OK) {
+      return ERR_INTERNAL;
+    }
+  }
+
+  bool func_keeps_tail = false;
+  if (is_func_body && mode == MODE_CODEGEN) {
+    func_keeps_tail = (!cur_fn->is_main && sem_get_func_ret_type(cur_fn->name) != TYPE_UNIT);
+  }
+
+  while (ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+    if (ts_cur()->type == TOKEN_SEMICOLON) {
+      if (mode != MODE_SYNTAX && !is_func_body) {
+        sem_exit_scope();
+      }
+      return ERR_SYNTAX; // Leading ';'
+    }
+
+    // Parse logical line: stmt (';' stmt)* [';'] (NEWLINE | DEDENT | EOF)
+    for (;;) {
+      bool is_block_stmt = (ts_cur()->type == TOKEN_KW_IF || ts_cur()->type == TOKEN_KW_WHILE);
+
+      bool is_last_in_line = !line_has_more_stmts_in_block();
+      bool is_last_in_block = false;
+      if (is_last_in_line) {
+        // Tail expression discard decision happens cleanly after inspecting following tokens
+      }
+      (void)is_last_in_block;
+
+      bool stmt_ret = false;
+      sym_data_type_t stmt_val = TYPE_UNIT;
+
+      bool might_keep = func_keeps_tail && !out->definitely_returns &&
+                        (ts_cur()->type == TOKEN_IDENTIFIER && ts_peek(1)->type != TOKEN_ASSIGN);
+      bool might_keep_lit = func_keeps_tail && !out->definitely_returns &&
+                            (ts_cur()->type == TOKEN_LIT_INT || ts_cur()->type == TOKEN_LIT_DOUBLE ||
+                             ts_cur()->type == TOKEN_LIT_STRING || ts_cur()->type == TOKEN_LPAREN);
+
+      int rc = parse_stmt(mode, cur_fn, (might_keep || might_keep_lit), &stmt_ret, &stmt_val);
+      if (rc != ERR_OK) {
+        if (mode != MODE_SYNTAX && !is_func_body) {
+          sem_exit_scope();
+        }
+        return rc;
+      }
+
+      if (!out->definitely_returns) {
+        if (stmt_ret) {
+          out->definitely_returns = true;
+          out->implicit_type = TYPE_UNIT;
+        } else {
+          out->implicit_type = stmt_val;
+        }
+      }
+
+      // Check if more statements follow in this block
+      bool more_in_line = false;
+      if (!is_block_stmt && ts_cur()->type == TOKEN_SEMICOLON) {
+        ts_adv();
+        if (ts_cur()->type == TOKEN_SEMICOLON) {
+          if (mode != MODE_SYNTAX && !is_func_body) {
+            sem_exit_scope();
+          }
+          return ERR_SYNTAX; // Consecutive ';;'
+        }
+        if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+          more_in_line = true;
+        }
+      }
+
+      bool more_in_block = more_in_line;
+      if (!more_in_line) {
+        if (!is_block_stmt && !is_stmt_end(ts_cur()->type)) {
+          if (mode != MODE_SYNTAX && !is_func_body) {
+            sem_exit_scope();
+          }
+          return ERR_SYNTAX;
+        }
+        while (ts_cur()->type == TOKEN_NEWLINE) {
+          ts_adv();
+        }
+        if (ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+          more_in_block = true;
+        }
+      }
+
+      // Discard expression value if it was not the final statement of the function body
+      if (mode == MODE_CODEGEN && (might_keep || might_keep_lit) && !stmt_ret) {
+        if (more_in_block || out->definitely_returns) {
+          codegen_discard();
+        }
+      }
+
+      if (!more_in_line) {
+        break;
+      }
+    }
+  }
+
+  if (ts_cur()->type != TOKEN_DEDENT) {
+    if (mode != MODE_SYNTAX && !is_func_body) {
+      sem_exit_scope();
+    }
+    return ERR_SYNTAX;
+  }
+  ts_adv(); // Consume DEDENT
+
+  if (mode != MODE_SYNTAX && !is_func_body) {
+    sem_exit_scope();
+  }
+  return ERR_OK;
+}
+
+/**
+ * @brief Parses a single-line function body after '='.
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param out Populated block summary with the body's type.
+ * @return ERR_OK on success or compiler error code.
+ */
+static int parse_single_line_body(PassMode mode, FuncDecl *cur_fn, BlockInfo *out) {
+  out->definitely_returns = false;
+  out->implicit_type = TYPE_UNIT;
+
+  const Token *tok = ts_cur();
+  // Single-line function body CANNOT contain val, var, return, if, while, or assignment
+  if (tok->type == TOKEN_KW_VAL || tok->type == TOKEN_KW_VAR ||
+      tok->type == TOKEN_KW_RETURN || tok->type == TOKEN_KW_IF ||
+      tok->type == TOKEN_KW_WHILE ||
+      (tok->type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_ASSIGN)) {
+    return ERR_SYNTAX;
+  }
+
+  sym_data_type_t rhs_type = TYPE_UNIT;
+  int rc = parse_rhs(mode, &rhs_type);
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_EOF) {
+    return ERR_SYNTAX;
+  }
+
+  if (mode != MODE_SYNTAX && rhs_type == TYPE_BOOL) {
+    return ERR_SEM_TYPE;
+  }
+
+  if (mode == MODE_CODEGEN) {
+    bool is_unit_fn = cur_fn->is_main ||
+                      (cur_fn->has_explicit_ret && sem_token_to_sym_type(cur_fn->ret_tok) == TYPE_UNIT) ||
+                      (!cur_fn->has_explicit_ret && sem_get_func_ret_type(cur_fn->name) == TYPE_UNIT);
+    if (is_unit_fn) {
+      codegen_discard();
+    }
+  }
+
+  out->implicit_type = rhs_type;
+  return ERR_OK;
+}
+
+/**
+ * @brief Parses the mandatory program prolog "import ifj26.*".
+ *
+ * @return ERR_OK on success, or ERR_SYNTAX (2) if missing or malformed.
+ */
+static int parse_prolog_p1(void) {
+  while (ts_cur()->type == TOKEN_NEWLINE) {
+    ts_adv();
+  }
+
+  if (ts_cur()->type != TOKEN_KW_IMPORT) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_IDENTIFIER || strcmp(ts_cur()->value.str_val, "ifj26") != 0) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_DOT) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_MUL) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_EOF) {
+    return ERR_SYNTAX; // Reject ';' or trailing tokens after prolog
+  }
+
+  return ERR_OK;
+}
+
+/**
+ * @brief Parses a function header and syntax-checks its body during Pass 1.
+ *
+ * @param is_main True if preceded by @main annotation.
+ * @return ERR_OK on success or compiler error code.
+ */
+static int parse_func_p1(bool is_main) {
+  FuncDecl decl;
+  memset(&decl, 0, sizeof(decl));
+  decl.is_main = is_main;
+
+  if (ts_cur()->type != TOKEN_IDENTIFIER) {
+    return ERR_SYNTAX;
+  }
+  decl.name = strdup(ts_cur()->value.str_val);
+  if (decl.name == NULL) {
     return ERR_INTERNAL;
-
-  //Check "("
-  result = check_next_token(TOKEN_LPAREN);
-  if (result != 0) {
-    free(func_name);
-    return result;
   }
+  ts_adv();
 
-  //Fetch first token inside parentheses
-  if (get_next_token(&current_token) != 0) {
-    free(func_name);
-    return 1;
+  if (ts_cur()->type != TOKEN_LPAREN) {
+    free_func_decl_temp(&decl);
+    return ERR_SYNTAX;
   }
-  //Parse parameters
-  result = parse_params(&param_count);
-  if (result != 0) {
-    free(func_name);
-    return result;
-  }
+  ts_adv();
 
-  //Fetch next token to check for optional return type or "="
-  if (get_next_token(&current_token) != 0) {
-    free(func_name);
-    return 1;
-  }
+  // Parameters
+  if (ts_cur()->type != TOKEN_RPAREN) {
+    for (;;) {
+      if (ts_cur()->type != TOKEN_IDENTIFIER) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      const char *pname = ts_cur()->value.str_val;
+      ts_adv();
 
-  //Optional return type [: Type]
-  if (current_token.type == TOKEN_COLON) {
-      if (get_next_token(&current_token) != 0) {
-        free(func_name);
-        return 1;
+      if (ts_cur()->type != TOKEN_COLON) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      ts_adv();
+
+      if (!is_type_tok(ts_cur()->type)) {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
+      }
+      TokenType ptype = ts_cur()->type;
+      ts_adv();
+
+      if (func_add_param(&decl, pname, ptype) != ERR_OK) {
+        free_func_decl_temp(&decl);
+        return ERR_INTERNAL;
       }
 
-      if (!is_type(current_token.type)) {
-        free(func_name);
-        return 2;
+      if (ts_cur()->type == TOKEN_COMMA) {
+        int comma_line = ts_cur()->line;
+        ts_adv();
+        if (ts_cur()->type == TOKEN_RPAREN) {
+          if (comma_line >= ts_cur()->line) {
+            free_func_decl_temp(&decl);
+            return ERR_SYNTAX;
+          }
+          break;
+        }
+      } else if (ts_cur()->type == TOKEN_RPAREN) {
+        break;
+      } else {
+        free_func_decl_temp(&decl);
+        return ERR_SYNTAX;
       }
-
-      return_type = current_token.type;
-
-      if (get_next_token(&current_token) != 0) {
-        free(func_name);
-        return 1;
-      }
-  }
-
-  //Semantic validation for @main function
-  if (is_main) {
-    result = sem_check_main(param_count, return_type);
-    if (result != 0) {
-      free(func_name);
-      return result;
     }
   }
+  ts_adv(); // Consume ')'
 
-  //Register function in global scope (unless it is @main, which was already counted)
-  if (!is_main) {
-    result = sem_define_func(func_name, param_count, return_type);
-    free(func_name);
-    if (result != 0)
-      return result;
+  // Optional ': Type'
+  if (ts_cur()->type == TOKEN_COLON) {
+    ts_adv();
+    if (!is_type_tok(ts_cur()->type)) {
+      free_func_decl_temp(&decl);
+      return ERR_SYNTAX;
+    }
+    decl.has_explicit_ret = true;
+    decl.ret_tok = ts_cur()->type;
+    ts_adv();
+  }
+
+  if (ts_cur()->type != TOKEN_ASSIGN) {
+    free_func_decl_temp(&decl);
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  if (ts_cur()->type == TOKEN_NEWLINE) {
+    while (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+    }
+    if (ts_cur()->type != TOKEN_INDENT) {
+      free_func_decl_temp(&decl);
+      return ERR_SYNTAX; // Must indent after newline
+    }
+    decl.is_single_line = false;
+    decl.body_start = ts.pos;
+
+    BlockInfo dummy;
+    int rc = parse_block(MODE_SYNTAX, &decl, true, &dummy);
+    if (rc != ERR_OK) {
+      free_func_decl_temp(&decl);
+      return rc;
+    }
+    decl.body_end = ts.pos;
   } else {
-    free(func_name);
+    decl.is_single_line = true;
+    decl.body_start = ts.pos;
+
+    BlockInfo dummy;
+    int rc = parse_single_line_body(MODE_SYNTAX, &decl, &dummy);
+    if (rc != ERR_OK) {
+      free_func_decl_temp(&decl);
+      return rc;
+    }
+    decl.body_end = ts.pos;
   }
 
-  //Mandatory "="
-  if (current_token.type != TOKEN_ASSIGN)
-    return 2;
-
-  //Fetch first token of function body
-  if (get_next_token(&current_token) != 0)
-    return 1;
-
-  //Skip newlines before body statements
-  while (current_token.type == TOKEN_NEWLINE) {
-      if (get_next_token(&current_token) != 0)
-        return 1;
-    }
-
-  return parse_block();
+  if (add_func_decl(&decl) != ERR_OK) {
+    free_func_decl_temp(&decl);
+    return ERR_INTERNAL;
+  }
+  return ERR_OK;
 }
 
-int parse(void) {
-  int result;
+/**
+ * @brief Runs Pass 1: parses prolog and all function declarations syntactically.
+ *
+ * @return ERR_OK on success, or syntax/internal error code.
+ */
+static int run_pass1_syntax(void) {
+  int rc = parse_prolog_p1();
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  while (ts_cur()->type != TOKEN_EOF) {
+    if (ts_cur()->type == TOKEN_NEWLINE) {
+      ts_adv();
+      continue;
+    }
+
+    if (ts_cur()->type == TOKEN_MAIN_ANNOTATION) {
+      ts_adv();
+      while (ts_cur()->type == TOKEN_NEWLINE) {
+        ts_adv();
+      }
+      if (ts_cur()->type != TOKEN_KW_DEF) {
+        return ERR_SYNTAX;
+      }
+      ts_adv();
+      rc = parse_func_p1(true);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    } else if (ts_cur()->type == TOKEN_KW_DEF) {
+      ts_adv();
+      rc = parse_func_p1(false);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    } else {
+      return ERR_SYNTAX;
+    }
+  }
+
+  return ERR_OK;
+}
+
+/**
+ * @brief Registers all collected function signatures into the symbol table.
+ *
+ * @return ERR_OK on success, or semantic error (3, 4, 5, 6, 99).
+ */
+static int register_all_headers(void) {
   int main_count = 0;
 
-  scanner_init();
-  if (sem_init() != 0) {
-    codegen_abort();
-    return ERR_INTERNAL;
+  for (int i = 0; i < funcs.count; i++) {
+    FuncDecl *f = &funcs.items[i];
+
+    if (f->is_main) {
+      if (main_count > 0) {
+        return ERR_SEM_REDEF; // Duplicate @main
+      }
+      main_count++;
+      int rc = sem_check_main(f->param_cnt, f->has_explicit_ret ? f->ret_tok : TOKEN_NONE);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+
+    sem_clear_params();
+    for (int p = 0; p < f->param_cnt; p++) {
+      int rc = sem_add_param(f->params[p].name, f->params[p].type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+
+    int rc = sem_define_func_full(f->name, f->is_main, f->has_explicit_ret,
+                                  f->has_explicit_ret ? f->ret_tok : TOKEN_NONE);
+    sem_clear_params();
+    if (rc != ERR_OK) {
+      return rc;
+    }
   }
 
-  //Initialize IFJcode26 generation and built-in functions
+  if (main_count == 0) {
+    return ERR_SEM_UNDEF; // Missing @main
+  }
+
+  return ERR_OK;
+}
+
+/**
+ * @brief Enters a function scope and binds its formal parameters as local vals.
+ *
+ * @param f Function declaration whose parameters are pushed.
+ * @return ERR_OK on success or error code on failure.
+ */
+static int prepare_func_scope(FuncDecl *f) {
+  if (sem_enter_scope() != ERR_OK) {
+    return ERR_INTERNAL;
+  }
+  sem_clear_params();
+  for (int p = 0; p < f->param_cnt; p++) {
+    int rc = sem_add_param(f->params[p].name, f->params[p].type);
+    if (rc != ERR_OK) {
+      sem_clear_params();
+      return rc;
+    }
+  }
+  int rc = sem_push_params_to_scope();
+  if (rc != ERR_OK) {
+    sem_exit_scope();
+    return rc;
+  }
+  return ERR_OK;
+}
+
+/**
+ * @brief Infers the return type of a function without explicit annotation (Pass 2).
+ *
+ * @param f Function declaration to analyze.
+ * @return ERR_OK on success or semantic error code.
+ */
+static int infer_function(FuncDecl *f) {
+  size_t saved_pos = ts.pos;
+  sem_set_func_infer_state(f->name, INF_VISITING, TYPE_UNIT);
+
+  int rc = prepare_func_scope(f);
+  if (rc != ERR_OK) {
+    ts.pos = saved_pos;
+    return rc;
+  }
+
+  ts.pos = f->body_start;
+  BlockInfo info;
+  if (f->is_single_line) {
+    rc = parse_single_line_body(MODE_INFER, f, &info);
+  } else {
+    rc = parse_block(MODE_INFER, f, true, &info);
+  }
+
+  sem_exit_scope();
+  ts.pos = saved_pos;
+
+  if (rc != ERR_OK) {
+    return rc;
+  }
+
+  if (f->is_main && info.implicit_type != TYPE_UNIT) {
+    return ERR_SEM_TYPE;
+  }
+
+  sem_set_func_infer_state(f->name, INF_RESOLVED, info.implicit_type);
+  return ERR_OK;
+}
+
+/**
+ * @brief Runs Pass 2: infers return types for all unannotated functions.
+ *
+ * @return ERR_OK on success or semantic error code.
+ */
+static int run_pass2_inference(void) {
+  for (int i = 0; i < funcs.count; i++) {
+    FuncDecl *f = &funcs.items[i];
+    if (!f->has_explicit_ret && sem_get_func_infer_state(f->name) == INF_UNVISITED) {
+      int rc = infer_function(f);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+  }
+  return ERR_OK;
+}
+
+/**
+ * @brief Runs Pass 3: performs final semantic checks and emits IFJcode26 output.
+ *
+ * @return ERR_OK on success or compiler error code.
+ */
+static int run_pass3_codegen(void) {
   codegen_program_start();
   codegen_builtins();
 
-  if (get_next_token(&current_token) != 0) {
-    codegen_abort();
-    sem_cleanup();
-    return 1;
-  }
+  for (int i = 0; i < funcs.count; i++) {
+    FuncDecl *f = &funcs.items[i];
 
-  result = parse_prolog();
-  if (result != 0) {
-    codegen_abort();
-    sem_cleanup();
-    token_free(&current_token);
-    return result;
-  }
+    codegen_func_start(f->name, f->is_main);
 
-  //Main parser loop
-  while (current_token.type != TOKEN_EOF) {
-    if (current_token.type == TOKEN_NEWLINE) {
-      //skip empty lines
-      if (get_next_token(&current_token) != 0) {
-        codegen_abort();
-        sem_cleanup();
-        return 1;
+    int rc = prepare_func_scope(f);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    // Emit parameter moves from LF@%arg<i> to LF@<mangled_param_name>
+    for (int p = 0; p < f->param_cnt; p++) {
+      char *cg_name = NULL;
+      rc = get_cg_var_alloc(f->params[p].name, &cg_name);
+      if (rc != ERR_OK) {
+        sem_exit_scope();
+        return rc;
       }
-    } else if (current_token.type == TOKEN_MAIN_ANNOTATION) {
-      //Semantic error 4: multiple @main definitions
-      if (main_count > 0) {
-        codegen_abort();
-        sem_cleanup();
-        token_free(&current_token);
-        return 4;
-      }
-      main_count++;
+      codegen_func_param(cg_name, p);
+      free(cg_name);
+    }
 
-      //Fetch next token (can be "def" directly or on the next line)
-      if (get_next_token(&current_token) != 0) {
-        codegen_abort();
-        sem_cleanup();
-        return 1;
-      }
+    ts.pos = f->body_start;
+    BlockInfo info;
+    if (f->is_single_line) {
+      rc = parse_single_line_body(MODE_CODEGEN, f, &info);
+    } else {
+      rc = parse_block(MODE_CODEGEN, f, true, &info);
+    }
 
-      while (current_token.type == TOKEN_NEWLINE) {
-        if (get_next_token(&current_token) != 0) {
-          codegen_abort();
-          sem_cleanup();
-          return 1;
+    sem_exit_scope();
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (!f->is_main) {
+      if (f->has_explicit_ret) {
+        sym_data_type_t expected_ret = sem_token_to_sym_type(f->ret_tok);
+        if (expected_ret != TYPE_UNIT && !info.definitely_returns) {
+          rc = sem_check_type_compatibility(expected_ret, info.implicit_type);
+          if (rc != ERR_OK) {
+            return rc;
+          }
+          if (expected_ret == TYPE_DOUBLE && info.implicit_type == TYPE_INT) {
+            gen_int2floats();
+          }
+          codegen_return_value();
+        }
+      } else {
+        sym_data_type_t inferred_ret = sem_get_func_ret_type(f->name);
+        if (inferred_ret != TYPE_UNIT) {
+          codegen_return_value();
         }
       }
-
-      if (current_token.type != TOKEN_KW_DEF) {
-        codegen_abort();
-        sem_cleanup();
-        token_free(&current_token);
-        return 2;
-      }
-
-      result = parse_function(true);
-      if (result != 0) {
-        codegen_abort();
-        sem_cleanup();
-        token_free(&current_token);
-        return result;
-      }
-    } else if (current_token.type == TOKEN_KW_DEF) {
-      result = parse_function(false);
-      if (result != 0) {
-        codegen_abort();
-        sem_cleanup();
-        token_free(&current_token);
-        return result;
-      }
-    } else {
-      codegen_abort();
-      sem_cleanup();
-      token_free(&current_token);
-      return 2;
     }
+
+    codegen_func_end(f->is_main);
   }
 
-  //Semantic error 3: missing mandatory @main function
-  if (main_count == 0) {
-    codegen_abort();
-    sem_cleanup();
-    token_free(&current_token);
-    return 3;
-  }
-
-  //Validate that all called functions exist (Error 3) and have matching param count (Error 5)
-  result = sem_validate_pending_calls();
-  if (result != 0) {
-    codegen_abort();
-    sem_cleanup();
-    token_free(&current_token);
-    return result;
-  }
-
-  //Clean up semantic analyzer and print the complete generated program to stdout
-  sem_cleanup();
-  token_free(&current_token);
   codegen_program_finish();
-  return 0;
+  return ERR_OK;
+}
+
+/**
+ * @brief Entry point of the compiler frontend: tokenize, Pass 1-3 and cleanup.
+ *
+ * @return ERR_OK (0) on success or official compiler exit code.
+ */
+int parse(void) {
+  int rc = ts_tokenize_all();
+  if (rc != ERR_OK) {
+    ts_free();
+    return rc;
+  }
+
+  rc = run_pass1_syntax();
+  if (rc != ERR_OK) {
+    funcs_free();
+    ts_free();
+    return rc;
+  }
+
+  if (sem_init() != ERR_OK) {
+    funcs_free();
+    ts_free();
+    return ERR_INTERNAL;
+  }
+
+  rc = register_all_headers();
+  if (rc != ERR_OK) {
+    sem_cleanup();
+    funcs_free();
+    ts_free();
+    return rc;
+  }
+
+  rc = run_pass2_inference();
+  if (rc != ERR_OK) {
+    sem_cleanup();
+    funcs_free();
+    ts_free();
+    return rc;
+  }
+
+  rc = run_pass3_codegen();
+  if (rc != ERR_OK) {
+    codegen_abort();
+    sem_cleanup();
+    funcs_free();
+    ts_free();
+    return rc;
+  }
+
+  sem_cleanup();
+  funcs_free();
+  ts_free();
+  return ERR_OK;
 }
