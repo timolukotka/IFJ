@@ -23,10 +23,16 @@ typedef enum {
 } PassMode;
 
 typedef struct {
+  char *name;
   bool is_main;
   bool has_explicit_ret;
   TokenType ret_tok;
 } FuncDecl;
+
+typedef struct {
+  bool definitely_returns;
+  sym_data_type_t implicit_type;
+} BlockInfo;
 
 static FuncDecl cur_fn_ctx = { 0 };
 static TokenStream ts = { NULL, 0, 0, 0 };
@@ -139,9 +145,8 @@ static int parse_expr(PassMode mode, ExprResult *out) {
   return rc;
 }
 
-static int parse_statement(void);
+static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out);
 static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret);
-
 static int parse_rhs(PassMode mode, sym_data_type_t *out_type);
 
 /*
@@ -274,94 +279,10 @@ static int parse_params(int *param_count) {
 }
 
 /*
- * Parses an indented block delimited by INDENT and DEDENT
+ * Parses a single statement (val/var, return, if, while, id, literal/group)
  */
-static int parse_block(void) {
-  int result;
-
-  if (current_token.type != TOKEN_INDENT) {
-    return 2;
-  }
-
-  if (sem_enter_scope() != 0)
-    return ERR_INTERNAL;
-
-  if (sem_push_params_to_scope() != 0)
-    return ERR_INTERNAL;
-
-  if (next_token() != 0)
-    return 1;
-
-  // Skip empty lines at the start of the block
-  while (current_token.type == TOKEN_NEWLINE) {
-    if (next_token() != 0)
-      return 1;
-  }
-
-  // Empty blocks are syntax errors in IFJ26
-  if (current_token.type == TOKEN_DEDENT || current_token.type == TOKEN_EOF) {
-    sem_exit_scope();
-    return 2;
-  }
-
-  // Parse statements until DEDENT or EOF
-  while (current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-    result = parse_statement();
-    if (result != 0) {
-      sem_exit_scope();
-      return result;
-    }
-
-    // Skip empty lines between statements
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (next_token() != 0) {
-        sem_exit_scope();
-        return 1;
-      }
-    }
-  }
-
-  // Must close with DEDENT
-  if (current_token.type != TOKEN_DEDENT) {
-    sem_exit_scope();
-    return 2;
-  }
-
-  // Consume DEDENT and fetch next token
-  if (next_token() != 0) {
-    sem_exit_scope();
-    return 1;
-  }
-
-  sem_exit_scope();
-  return 0;
-}
-
-/*
- * Parses a single-line function body (forbids val, var, return, if, while, assignment)
- */
-static int parse_single_line_body(void) {
-  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR ||
-      current_token.type == TOKEN_KW_RETURN || current_token.type == TOKEN_KW_IF ||
-      current_token.type == TOKEN_KW_WHILE ||
-      (current_token.type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_ASSIGN)) {
-    return 2;
-  }
-
-  if (sem_enter_scope() != 0)
-    return ERR_INTERNAL;
-  if (sem_push_params_to_scope() != 0)
-    return ERR_INTERNAL;
-
-  int result = parse_statement();
-  sem_exit_scope();
-  return result;
-}
-
-/*
- * Parses a single statement (val/var, return, id, literal/group)
- */
-static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *out_returned, sym_data_type_t *out_val_type) {
+static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
+                      bool *out_returned, sym_data_type_t *out_val_type) {
   *out_returned = false;
   *out_val_type = TYPE_UNIT;
   const Token *tok = ts_cur();
@@ -489,7 +410,7 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
     return ERR_OK;
   }
 
-    if (tok->type == TOKEN_KW_IF) {
+  if (tok->type == TOKEN_KW_IF) {
     ts_adv();
     ExprResult cond;
     int rc = parse_expr(mode, &cond);
@@ -523,7 +444,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
       codegen_if_start(label_id);
     }
 
-    rc = parse_block();
+    BlockInfo then_info;
+    rc = parse_block(mode, cur_fn, false, &then_info);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -550,7 +472,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
       codegen_if_else(label_id);
     }
 
-    rc = parse_block();
+    BlockInfo else_info;
+    rc = parse_block(mode, cur_fn, false, &else_info);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -559,7 +482,7 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
       codegen_if_end(label_id);
     }
 
-    *out_returned = false;
+    *out_returned = then_info.definitely_returns && else_info.definitely_returns;
     *out_val_type = TYPE_UNIT;
     return ERR_OK;
   }
@@ -602,7 +525,8 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
       codegen_while_cond(label_id);
     }
 
-    rc = parse_block();
+    BlockInfo body_info;
+    rc = parse_block(mode, cur_fn, false, &body_info);
     if (rc != ERR_OK) {
       return rc;
     }
@@ -616,7 +540,7 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
     return ERR_OK;
   }
 
-    if (tok->type == TOKEN_IDENTIFIER) {
+  if (tok->type == TOKEN_IDENTIFIER) {
     if (ts_peek(1)->type == TOKEN_ASSIGN) {
       const char *var_name = tok->value.str_val;
       ts_adv(); // id
@@ -882,25 +806,188 @@ static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
   return ERR_OK;
 }
 
-static int parse_statement(void) {
-  bool is_block_stmt = (ts_cur()->type == TOKEN_KW_IF || ts_cur()->type == TOKEN_KW_WHILE);
-  bool dummy_ret = false;
-  sym_data_type_t dummy_val = TYPE_UNIT;
-  int rc = parse_stmt(MODE_CODEGEN, &cur_fn_ctx, false, &dummy_ret, &dummy_val);
+static bool line_has_more_stmts_in_block(void) {
+  // Look ahead across semicolons to check if another statement follows in this block
+  if (ts_cur()->type != TOKEN_SEMICOLON) {
+    return false;
+  }
+  size_t off = 1;
+  while (ts_peek(off)->type == TOKEN_SEMICOLON) {
+    off++;
+  }
+  TokenType after = ts_peek(off)->type;
+  return after != TOKEN_NEWLINE && after != TOKEN_DEDENT && after != TOKEN_EOF;
+}
+
+static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out) {
+  out->definitely_returns = false;
+  out->implicit_type = TYPE_UNIT;
+
+  if (ts_cur()->type != TOKEN_INDENT) {
+    return ERR_SYNTAX;
+  }
+  ts_adv();
+
+  while (ts_cur()->type == TOKEN_NEWLINE) {
+    ts_adv();
+  }
+
+  // Empty block is illegal
+  if (ts_cur()->type == TOKEN_DEDENT || ts_cur()->type == TOKEN_EOF) {
+    return ERR_SYNTAX;
+  }
+
+  if (mode != MODE_SYNTAX && !is_func_body) {
+    if (sem_enter_scope() != ERR_OK) {
+      return ERR_INTERNAL;
+    }
+  }
+
+  bool func_keeps_tail = false;
+  if (is_func_body && mode == MODE_CODEGEN) {
+    func_keeps_tail = (!cur_fn->is_main && sem_get_func_ret_type(cur_fn->name) != TYPE_UNIT);
+  }
+
+  while (ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+    if (ts_cur()->type == TOKEN_SEMICOLON) {
+      if (mode != MODE_SYNTAX && !is_func_body) {
+        sem_exit_scope();
+      }
+      return ERR_SYNTAX; // Leading ';'
+    }
+
+    // Parse logical line: stmt (';' stmt)* [';'] (NEWLINE | DEDENT | EOF)
+    for (;;) {
+      bool is_block_stmt = (ts_cur()->type == TOKEN_KW_IF || ts_cur()->type == TOKEN_KW_WHILE);
+
+      bool is_last_in_line = !line_has_more_stmts_in_block();
+      bool is_last_in_block = false;
+      if (is_last_in_line) {
+        // Tail expression discard decision happens cleanly after inspecting following tokens
+      }
+      (void)is_last_in_block;
+
+      bool stmt_ret = false;
+      sym_data_type_t stmt_val = TYPE_UNIT;
+
+      bool might_keep = func_keeps_tail && !out->definitely_returns &&
+                        (ts_cur()->type == TOKEN_IDENTIFIER && ts_peek(1)->type != TOKEN_ASSIGN);
+      bool might_keep_lit = func_keeps_tail && !out->definitely_returns &&
+                            (ts_cur()->type == TOKEN_LIT_INT || ts_cur()->type == TOKEN_LIT_DOUBLE ||
+                             ts_cur()->type == TOKEN_LIT_STRING || ts_cur()->type == TOKEN_LPAREN);
+
+      int rc = parse_stmt(mode, cur_fn, (might_keep || might_keep_lit), &stmt_ret, &stmt_val);
+      if (rc != ERR_OK) {
+        if (mode != MODE_SYNTAX && !is_func_body) {
+          sem_exit_scope();
+        }
+        return rc;
+      }
+
+      if (!out->definitely_returns) {
+        if (stmt_ret) {
+          out->definitely_returns = true;
+          out->implicit_type = TYPE_UNIT;
+        } else {
+          out->implicit_type = stmt_val;
+        }
+      }
+
+      // Check if more statements follow in this block
+      bool more_in_line = false;
+      if (!is_block_stmt && ts_cur()->type == TOKEN_SEMICOLON) {
+        ts_adv();
+        if (ts_cur()->type == TOKEN_SEMICOLON) {
+          if (mode != MODE_SYNTAX && !is_func_body) {
+            sem_exit_scope();
+          }
+          return ERR_SYNTAX; // Consecutive ';;'
+        }
+        if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+          more_in_line = true;
+        }
+      }
+
+      bool more_in_block = more_in_line;
+      if (!more_in_line) {
+        if (!is_block_stmt && !is_stmt_end(ts_cur()->type)) {
+          if (mode != MODE_SYNTAX && !is_func_body) {
+            sem_exit_scope();
+          }
+          return ERR_SYNTAX;
+        }
+        while (ts_cur()->type == TOKEN_NEWLINE) {
+          ts_adv();
+        }
+        if (ts_cur()->type != TOKEN_DEDENT && ts_cur()->type != TOKEN_EOF) {
+          more_in_block = true;
+        }
+      }
+
+      // Discard expression value if it was not the final statement of the function body
+      if (mode == MODE_CODEGEN && (might_keep || might_keep_lit) && !stmt_ret) {
+        if (more_in_block || out->definitely_returns) {
+          codegen_discard();
+        }
+      }
+
+      if (!more_in_line) {
+        break;
+      }
+    }
+  }
+
+  if (ts_cur()->type != TOKEN_DEDENT) {
+    if (mode != MODE_SYNTAX && !is_func_body) {
+      sem_exit_scope();
+    }
+    return ERR_SYNTAX;
+  }
+  ts_adv(); // Consume DEDENT
+
+  if (mode != MODE_SYNTAX && !is_func_body) {
+    sem_exit_scope();
+  }
+  return ERR_OK;
+}
+
+static int parse_single_line_body(PassMode mode, FuncDecl *cur_fn, BlockInfo *out) {
+  out->definitely_returns = false;
+  out->implicit_type = TYPE_UNIT;
+
+  const Token *tok = ts_cur();
+  // Single-line function body CANNOT contain val, var, return, if, while, or assignment
+  if (tok->type == TOKEN_KW_VAL || tok->type == TOKEN_KW_VAR ||
+      tok->type == TOKEN_KW_RETURN || tok->type == TOKEN_KW_IF ||
+      tok->type == TOKEN_KW_WHILE ||
+      (tok->type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_ASSIGN)) {
+    return ERR_SYNTAX;
+  }
+
+  sym_data_type_t rhs_type = TYPE_UNIT;
+  int rc = parse_rhs(mode, &rhs_type);
   if (rc != ERR_OK) {
     return rc;
   }
-  if (!is_block_stmt) {
-    if (current_token.type != TOKEN_NEWLINE &&
-        current_token.type != TOKEN_DEDENT &&
-        current_token.type != TOKEN_EOF) {
-          return ERR_SYNTAX;
-        }
-    if (current_token.type == TOKEN_NEWLINE) {
-      if (next_token() != 0)
-        return 1;
+
+  if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_EOF) {
+    return ERR_SYNTAX;
+  }
+
+  if (mode != MODE_SYNTAX && rhs_type == TYPE_BOOL) {
+    return ERR_SEM_TYPE;
+  }
+
+  if (mode == MODE_CODEGEN) {
+    bool is_unit_fn = cur_fn->is_main ||
+                      (cur_fn->has_explicit_ret && sem_token_to_sym_type(cur_fn->ret_tok) == TYPE_UNIT) ||
+                      (!cur_fn->has_explicit_ret && sem_get_func_ret_type(cur_fn->name) == TYPE_UNIT);
+    if (is_unit_fn) {
+      codegen_discard();
     }
   }
+
+  out->implicit_type = rhs_type;
   return ERR_OK;
 }
 
@@ -978,31 +1065,61 @@ static int parse_function(bool is_main) {
 
   // Register every function (including @main) in global scope
   result = sem_define_func_full(func_name, is_main, return_type != TOKEN_NONE, return_type);
-  free(func_name);
-  if (result != 0)
+  if (result != 0) {
+    free(func_name);
     return result;
+  }
 
+  cur_fn_ctx.name = func_name;
   cur_fn_ctx.is_main = is_main;
   cur_fn_ctx.has_explicit_ret = (return_type != TOKEN_NONE);
   cur_fn_ctx.ret_tok = return_type;
 
   // Mandatory "="
-  if (current_token.type != TOKEN_ASSIGN)
+  if (current_token.type != TOKEN_ASSIGN) {
+    free(func_name);
+    cur_fn_ctx.name = NULL;
     return 2;
-
-  // Fetch first token of function body
-  if (next_token() != 0)
-    return 1;
-
-  if (current_token.type == TOKEN_NEWLINE) {
-    while (current_token.type == TOKEN_NEWLINE) {
-      if (next_token() != 0)
-        return 1;
-    }
-    return parse_block();
   }
 
-  return parse_single_line_body();
+  // Fetch first token of function body
+  if (next_token() != 0) {
+    free(func_name);
+    cur_fn_ctx.name = NULL;
+    return 1;
+  }
+
+  if (sem_enter_scope() != 0) {
+    free(func_name);
+    cur_fn_ctx.name = NULL;
+    return ERR_INTERNAL;
+  }
+  if (sem_push_params_to_scope() != 0) {
+    sem_exit_scope();
+    free(func_name);
+    cur_fn_ctx.name = NULL;
+    return ERR_INTERNAL;
+  }
+
+  BlockInfo fn_info;
+  if (current_token.type == TOKEN_NEWLINE) {
+    while (current_token.type == TOKEN_NEWLINE) {
+      if (next_token() != 0) {
+        sem_exit_scope();
+        free(func_name);
+        cur_fn_ctx.name = NULL;
+        return 1;
+      }
+    }
+    result = parse_block(MODE_CODEGEN, &cur_fn_ctx, true, &fn_info);
+  } else {
+    result = parse_single_line_body(MODE_CODEGEN, &cur_fn_ctx, &fn_info);
+  }
+
+  sem_exit_scope();
+  free(func_name);
+  cur_fn_ctx.name = NULL;
+  return result;
 }
 
 int parse(void) {
