@@ -18,6 +18,7 @@
 
 #define SCANNER_SUCCESS 0
 #define LEXICAL_ERROR   1
+#define SYNTAX_ERROR    2
 #define INTERNAL_ERROR  99
 
 /**
@@ -253,17 +254,20 @@ static int check_paren_continuation_indent(void)
             }
             if (c == ')') {
                 if (indent_cols < scanner_state.logical_line_indent) {
-                    return LEXICAL_ERROR;
+                    return SYNTAX_ERROR;
                 }
             } else if (indent_cols <= scanner_state.logical_line_indent) {
-                return LEXICAL_ERROR;
+                return SYNTAX_ERROR;
             }
             return SCANNER_SUCCESS;
         }
     }
 
-    if (has_leading_tab || indent_cols <= scanner_state.logical_line_indent) {
+    if (has_leading_tab) {
         return LEXICAL_ERROR;
+    }
+    if (indent_cols <= scanner_state.logical_line_indent) {
+        return SYNTAX_ERROR;
     }
     return SCANNER_SUCCESS;
 }

@@ -127,32 +127,32 @@ static void test_newlines_and_parens(void)
         token_free(&tok);
     }
 
-    // Continuation line inside (...) not indented more than logical line start -> lexical error (1)
+    // Continuation line inside (...) not indented more than logical line start -> syntax error (2)
     setup_scanner_input("(\n-\n)");
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
-    assert(get_next_token(&tok) == 1);
+    assert(get_next_token(&tok) == 2);
 
-    // Indented logical line with continuation at same indent -> lexical error (1)
+    // Indented logical line with continuation at same indent -> syntax error (2)
     setup_scanner_input("+\n  (\n  -\n  )");
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_INDENT);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
-    assert(get_next_token(&tok) == 1);
+    assert(get_next_token(&tok) == 2);
 
     // Leading tab on continuation line inside (...) -> lexical error (1)
     setup_scanner_input("(\n\t-\n)");
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
     assert(get_next_token(&tok) == 1);
 
-    // Closing ')' indented less than logical line start -> lexical error (1)
+    // Closing ')' indented less than logical line start -> syntax error (2)
     setup_scanner_input("+\n  (\n    -\n )");
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_PLUS);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_NEWLINE);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_INDENT);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_LPAREN);
     assert(get_next_token(&tok) == 0 && tok.type == TOKEN_MINUS);
-    assert(get_next_token(&tok) == 1);
+    assert(get_next_token(&tok) == 2);
 
     printf("[PASS] test_newlines_and_parens\n");
 }
