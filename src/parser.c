@@ -128,13 +128,6 @@ static int is_literal(TokenType type) {
 }
 
 /*
- *Checks if the given token represents a relational operator
- */
-static int is_relop(TokenType type) {
-  return (type == TOKEN_LT || type == TOKEN_LTE || type == TOKEN_GT || type == TOKEN_GTE || type == TOKEN_EQ || type == TOKEN_NEQ);
-}
-
-/*
  *Checks if the given token can start a statement
  */
 static int is_statement_start(TokenType type) {
@@ -199,20 +192,20 @@ int parse_prolog(void) {
 }
 
 /*
- *Parses formal parameters: ( [id : Type (, id : Type)* [,] ] )
+ * Parses formal parameters: ( [id : Type (, id : Type)* [,] ] )
  */
 static int parse_params(int *param_count) {
   int result;
   *param_count = 0;
   sem_clear_params();
 
-  //Empty parameter list: ()
+  // Empty parameter list: ()
   if (current_token.type == TOKEN_RPAREN) {
     return 0;
   }
 
   while (1) {
-    //Check parameter identifier
+    // Check parameter identifier
     if (current_token.type != TOKEN_IDENTIFIER)
       return 2;
 
@@ -220,12 +213,12 @@ static int parse_params(int *param_count) {
     strncpy(param_name, current_token.value.str_val, sizeof(param_name) - 1);
     param_name[sizeof(param_name) - 1] = '\0';
 
-    //Check ";"
+    // Check ":"
     result = check_next_token(TOKEN_COLON);
     if (result != 0)
       return result;
 
-    //Check parameter type
+    // Check parameter type
     if (next_token() != 0)
       return 1;
 
@@ -239,16 +232,20 @@ static int parse_params(int *param_count) {
 
     (*param_count)++;
 
-    //Fetch next token after type
+    // Fetch next token after type
     if (next_token() != 0)
       return 1;
 
     if (current_token.type == TOKEN_COMMA) {
+      int comma_line = current_token.line;
       if (next_token() != 0)
         return 1;
 
-      //Allow optional trailing comma before ")"
+      // Trailing comma valid only across line break
       if (current_token.type == TOKEN_RPAREN) {
+        if (comma_line >= current_token.line) {
+          return 2;
+        }
         return 0;
       }
     } else if (current_token.type == TOKEN_RPAREN) {
@@ -260,42 +257,18 @@ static int parse_params(int *param_count) {
 }
 
 /*
- *Parses realtional condition: (literal | id) RELOP (literal | id)
+ * Parses conditional expression and verifies TYPE_BOOL result
  */
 static int parse_condition(void) {
-  //Left operand
-  if (current_token.type == TOKEN_IDENTIFIER) {
-    int res = sem_check_var_use(current_token.value.str_val);
-    if (res != 0)
-      return res;
-  } else if (!is_literal(current_token.type)) {
-    return 2;
+  ExprResult cond;
+  int rc = parse_expr(MODE_CODEGEN, &cond);
+  if (rc != ERR_OK) {
+    return rc;
   }
-
-  //Relational operator
-  if (next_token() != 0)
-    return 1;
-
-  if (!is_relop(current_token.type))
-    return 2;
-
-  //Right operand
-  if (next_token() != 0)
-    return 1;
-
-  if (current_token.type == TOKEN_IDENTIFIER) {
-    int res = sem_check_var_use(current_token.value.str_val);
-    if (res != 0)
-      return res;
-  } else if (!is_literal(current_token.type)) {
-    return 2;
+  if (cond.type != TYPE_BOOL) {
+    return ERR_SEM_TYPE;
   }
-
-  //Fetch token after condition ("do" or "then")
-  if (next_token() != 0)
-    return 1;
-
-  return 0;
+  return ERR_OK;
 }
 
 /*
@@ -625,39 +598,48 @@ static int parse_return(void) {
 }
 
 /*
- *Parses argument list for function call: ( [ (literal | id) (, (literal | id))* [,] ] )
+ * Parses argument list for function call: ( [ term (, term)* [,] ] )
  */
 static int parse_arguments(int *arg_count) {
-  //Empty arguments list: ()
+  // Empty arguments list: ()
   if (current_token.type == TOKEN_RPAREN) {
     return 0;
   }
 
-  while (1)
-    {
-      //Arguments must be literal or v variable identifier
-      if (is_literal (current_token.type)) {
-        (*arg_count)++;
-      } else if (current_token.type == TOKEN_IDENTIFIER) {
-        //Semantic check: variable used as argument must exist (Error 3)
-        int res = sem_check_var_use(current_token.value.str_val);
-        if (res != 0)
-          return res;
-        (*arg_count)++;
-      } else {
+  while (1) {
+    // Arguments must be literal, () Unit literal, or variable identifier
+    if (is_literal(current_token.type)) {
+      (*arg_count)++;
+    } else if (current_token.type == TOKEN_LPAREN) {
+      if (next_token() != 0)
+        return 1;
+      if (current_token.type != TOKEN_RPAREN)
         return 2;
-      }
+      (*arg_count)++;
+    } else if (current_token.type == TOKEN_IDENTIFIER) {
+      // Semantic check: variable used as argument must exist and not be func
+      int res = sem_check_var_use(current_token.value.str_val);
+      if (res != 0)
+        return res;
+      (*arg_count)++;
+    } else {
+      return 2;
+    }
 
-    //Fetch next token after argument
+    // Fetch next token after argument
     if (next_token() != 0)
       return 1;
 
     if (current_token.type == TOKEN_COMMA) {
+      int comma_line = current_token.line;
       if (next_token() != 0)
         return 1;
 
-      //Allow optional trailing comma before ")"
+      // Trailing comma valid only across line break
       if (current_token.type == TOKEN_RPAREN) {
+        if (comma_line >= current_token.line) {
+          return 2;
+        }
         return 0;
       }
     } else if (current_token.type == TOKEN_RPAREN) {
@@ -973,7 +955,7 @@ int parse(void) {
   // Initialize IFJcode26 generation and built-in functions
   codegen_program_start();
   codegen_builtins();
-  
+
   result = parse_prolog();
   if (result != 0) {
     codegen_abort();
