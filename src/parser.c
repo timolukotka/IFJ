@@ -22,6 +22,13 @@ typedef enum {
   MODE_CODEGEN
 } PassMode;
 
+typedef struct {
+  bool is_main;
+  bool has_explicit_ret;
+  TokenType ret_tok;
+} FuncDecl;
+
+static FuncDecl cur_fn_ctx = { 0 };
 static TokenStream ts = { NULL, 0, 0, 0 };
 static Token current_token;
 
@@ -149,6 +156,13 @@ static int is_type(TokenType type) {
  */
 static int is_literal(TokenType type) {
   return (type == TOKEN_LIT_INT || type == TOKEN_LIT_DOUBLE || type == TOKEN_LIT_STRING);
+}
+
+/*
+ * Checks whether token ends a statement
+ */
+static bool is_stmt_end(TokenType t) {
+  return (t == TOKEN_NEWLINE || t == TOKEN_SEMICOLON || t == TOKEN_DEDENT || t == TOKEN_EOF);
 }
 
 /*
@@ -448,104 +462,139 @@ static int parse_if(void) {
 }
 
 /*
- *Parses variable definition: (val | var) id [: Type] = (function_call | expression)
+ * Parses a single statement (currently val/var and return)
  */
-static int parse_var_def(void) {
-  int result;
-  bool is_val = (current_token.type == TOKEN_KW_VAL);
-  char *var_name = NULL;
-  TokenType var_type = TOKEN_NONE;
-  //Check variable identifier
-  result = check_next_token(TOKEN_IDENTIFIER);
-  if (result != 0)
-    return result;
-  var_name = strdup(current_token.value.str_val);
-  if (var_name == NULL)
-    return ERR_INTERNAL;
-  //Fetch next token to check for optional type or "="
-  if (next_token() != 0) {
-    free(var_name);
-    return 1;
-  }
-  //Optional type [: Type]
-  if (current_token.type == TOKEN_COLON) {
-    if (next_token() != 0) {
-      free(var_name);
-      return 1;
-    }
-    if (!is_type(current_token.type)) {
-      free(var_name);
-      return 2;
-    }
-    var_type = current_token.type;
-    if (next_token() != 0) {
-      free(var_name);
-      return 1;
-    }
-  }
-  //Mandatory "="
-  if (current_token.type != TOKEN_ASSIGN) {
-    free(var_name);
-    return 2;
-  }
-  //Fetch first token of right-hand side
-  if (next_token() != 0) {
-    free(var_name);
-    return 1;
-  }
-  sym_data_type_t expr_type = TYPE_UNIT;
-  result = parse_rhs(MODE_CODEGEN, &expr_type);
-  if (result != 0) {
-    free(var_name);
-    return result;
-  }
-  if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF) {
-    free(var_name);
-    return 2;
-  }
-  //Type compatibility check (Error 6) or type inference
-  sym_data_type_t final_type = expr_type;
-  if (var_type != TOKEN_NONE) {
-    sym_data_type_t explicit_type = sem_token_to_sym_type(var_type);
-    result = sem_check_type_compatibility(explicit_type, expr_type);
-    if (result != 0) {
-      free(var_name);
-      return result; // Error 6: type mismatch
-    }
-    final_type = explicit_type;
-  }
-  //Semantic registration of variable and redefinition check (Error 4)
-  result = sem_define_var(var_name, is_val, final_type);
-  free(var_name);
-  if (result != 0)
-    return result;
-  //Fetch next token for subsequent statements
-  if (next_token() != 0)
-    return 1;
-  return 0;
-}
+static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
+                      bool *out_returned, sym_data_type_t *out_val_type) {
+  (void)keep_value;
+  *out_returned = false;
+  *out_val_type = TYPE_UNIT;
+  const Token *tok = ts_cur();
 
-/*
- *Parses return statement: return [expression | function_call]
- */
-static int parse_return(void) {
-  int result;
-  //Fetch token after "return"
-  if (next_token() != 0)
-    return 1;
-  //If there is an expression/value or function call
-  if (current_token.type != TOKEN_NEWLINE) {
-    sym_data_type_t dummy_ret = TYPE_UNIT;
-    result = parse_rhs(MODE_CODEGEN, &dummy_ret);
-    if (result != 0)
-      return result;
-    if (current_token.type != TOKEN_NEWLINE && current_token.type != TOKEN_DEDENT && current_token.type != TOKEN_EOF)
-      return 2;
+  if (tok->type == TOKEN_KW_VAL || tok->type == TOKEN_KW_VAR) {
+    bool is_val = (tok->type == TOKEN_KW_VAL);
+    ts_adv();
+
+    if (ts_cur()->type != TOKEN_IDENTIFIER) {
+      return ERR_SYNTAX;
+    }
+    const char *var_name = ts_cur()->value.str_val;
+    ts_adv();
+
+    bool has_type = false;
+    TokenType var_tok_type = TOKEN_NONE;
+    if (ts_cur()->type == TOKEN_COLON) {
+      ts_adv();
+      if (!is_type(ts_cur()->type)) {
+        return ERR_SYNTAX;
+      }
+      has_type = true;
+      var_tok_type = ts_cur()->type;
+      ts_adv();
+    }
+
+    if (ts_cur()->type != TOKEN_ASSIGN) {
+      return ERR_SYNTAX;
+    }
+    ts_adv();
+
+    sym_data_type_t rhs_type = TYPE_UNIT;
+    int rc = parse_rhs(mode, &rhs_type);
+    if (rc != ERR_OK) {
+      return rc;
+    }
+
+    if (mode != MODE_SYNTAX) {
+      if (rhs_type == TYPE_BOOL) {
+        return ERR_SEM_TYPE;
+      }
+
+      sym_data_type_t final_type = rhs_type;
+      if (has_type) {
+        sym_data_type_t explicit_t = sem_token_to_sym_type(var_tok_type);
+        rc = sem_check_type_compatibility(explicit_t, rhs_type);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+        if (mode == MODE_CODEGEN && explicit_t == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+          gen_int2floats();
+        }
+        final_type = explicit_t;
+      }
+
+      rc = sem_define_var(var_name, is_val, final_type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+
+      if (mode == MODE_CODEGEN) {
+        char *cg_name = NULL;
+        rc = get_cg_var_alloc(var_name, &cg_name);
+        if (rc != ERR_OK) {
+          return rc;
+        }
+        codegen_var_define(cg_name);
+        free(cg_name);
+      }
+    }
+    return ERR_OK;
   }
-  //Fetch next token for following statements
-  if (next_token() != 0)
-    return 1;
-  return 0;
+
+  if (tok->type == TOKEN_KW_RETURN) {
+    ts_adv();
+    bool has_expr = !is_stmt_end(ts_cur()->type);
+    sym_data_type_t rhs_type = TYPE_UNIT;
+
+    if (has_expr) {
+      int rc = parse_rhs(mode, &rhs_type);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+    }
+
+    if (mode != MODE_SYNTAX) {
+      if (!cur_fn->has_explicit_ret) {
+        return ERR_SEM_TYPE; // return not allowed without explicit return type
+      }
+      sym_data_type_t expected_ret = sem_token_to_sym_type(cur_fn->ret_tok);
+
+      if (!has_expr) {
+        if (expected_ret != TYPE_UNIT) {
+          return ERR_SEM_OTHER; // Bare return only valid in : Unit functions
+        }
+        if (mode == MODE_CODEGEN) {
+          codegen_return_unit();
+        }
+      } else {
+        if (rhs_type == TYPE_BOOL) {
+          return ERR_SEM_TYPE;
+        }
+        if (expected_ret == TYPE_UNIT) {
+          // Evaluate expression for side effects, discard, and return Unit
+          if (mode == MODE_CODEGEN) {
+            codegen_discard();
+            codegen_return_unit();
+          }
+        } else {
+          int rc = sem_check_type_compatibility(expected_ret, rhs_type);
+          if (rc != ERR_OK) {
+            return rc;
+          }
+          if (mode == MODE_CODEGEN) {
+            if (expected_ret == TYPE_DOUBLE && rhs_type == TYPE_INT) {
+              gen_int2floats();
+            }
+            codegen_return_value();
+          }
+        }
+      }
+    }
+
+    *out_returned = true;
+    return ERR_OK;
+  }
+
+  return ERR_SYNTAX;
 }
 
 /*
@@ -790,10 +839,24 @@ static int parse_id_statement(void) {
  *Parses a single statement in function body
  */
 static int parse_statement(void) {
-  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR) {
-    return parse_var_def();
-  } else if (current_token.type == TOKEN_KW_RETURN) {
-    return parse_return();
+  if (current_token.type == TOKEN_KW_VAL || current_token.type == TOKEN_KW_VAR ||
+      current_token.type == TOKEN_KW_RETURN) {
+      bool dummy_ret = false;
+      sym_data_type_t dummy_val = TYPE_UNIT;
+      int rc = parse_stmt(MODE_CODEGEN, &cur_fn_ctx, false, &dummy_ret, &dummy_val);
+      if (rc != ERR_OK) {
+        return rc;
+      }
+      if (current_token.type != TOKEN_NEWLINE &&
+          current_token.type != TOKEN_DEDENT &&
+          current_token.type != TOKEN_EOF) {
+            return ERR_SYNTAX;
+          }
+      if (current_token.type == TOKEN_NEWLINE) {
+        if (next_token() != 0)
+          return 1;
+      }
+      return ERR_OK;
   } else if (current_token.type == TOKEN_IDENTIFIER) {
     return parse_id_statement();
   } else if (current_token.type == TOKEN_KW_WHILE) {
@@ -905,6 +968,10 @@ static int parse_function(bool is_main) {
   free(func_name);
   if (result != 0)
     return result;
+
+  cur_fn_ctx.is_main = is_main;
+  cur_fn_ctx.has_explicit_ret = (return_type != TOKEN_NONE);
+  cur_fn_ctx.ret_tok = return_type;
 
   // Mandatory "="
   if (current_token.type != TOKEN_ASSIGN)
