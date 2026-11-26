@@ -1,5 +1,9 @@
-// project: IFJ26 Compiler
-// Author: Petronela Slaninakova <xslanip00>
+/**
+* @file codegen.c
+* @brief IFJcode26 code generator (buffered output, built-in functions).
+* @author <Petronela Slaninakova> <xslanip00>
+* project: IFJ26 Compiler
+*/
 
 #include "codegen.h"
 #include <stdio.h>
@@ -29,6 +33,13 @@ static int vars_cnt = 0;
 static int vars_cap = 0;
 static bool in_main = false;
 
+/**
+ * @brief realloc() that terminates the compiler when memory runs out.
+ * @param p  pointer to resize (NULL allocates a new block)
+ * @param n  new size in bytes
+ * @return   pointer to the resized block (never NULL)
+ * @note     Exits with code 99 (internal error) on allocation failure.
+ */
 static void *
 xrealloc (void *p, size_t n)
 {
@@ -41,6 +52,11 @@ xrealloc (void *p, size_t n)
   return q;
 }
 
+/**
+ * @brief Makes sure the buffer can take @p extra more bytes plus '\0'.
+ * @param b      buffer to grow
+ * @param extra  number of bytes about to be appended
+ */
 static void
 buf_reserve (Buf *b, size_t extra)
 {
@@ -53,6 +69,12 @@ buf_reserve (Buf *b, size_t extra)
   b->cap = ncap;
 }
 
+/**
+ * @brief Appends @p n bytes of @p s to the buffer.
+ * @param b  destination buffer
+ * @param s  source bytes
+ * @param n  number of bytes to copy
+ */
 static void
 buf_add (Buf *b, const char *s, size_t n)
 {
@@ -62,7 +84,12 @@ buf_add (Buf *b, const char *s, size_t n)
   b->data[b->len] = '\0';
 }
 
-// printf-like function that writes into the current buffer
+/**
+ * @brief printf-like output into the buffer that is currently active.
+ * @param fmt  printf format string followed by its arguments
+ * @note       Every generator function writes through this one; nothing
+ *             reaches stdout until codegen_program_finish().
+ */
 static void
 emit (const char *fmt, ...)
 {
@@ -82,6 +109,7 @@ emit (const char *fmt, ...)
   cur->len += (size_t) n;
 }
 
+/** @brief Forgets the local variables registered for the current function. */
 static void
 vars_clear (void)
 {
@@ -90,13 +118,19 @@ vars_clear (void)
   vars_cnt = 0;
 }
 
+/** @brief Writes the mandatory .IFJcode26 header line. */
 void
 gen_header (void)
 {
   emit (".IFJcode26\n");
 }
 
-// helper function – converts spaces and special characters to \xyz format
+/**
+ * @brief Writes a string literal in IFJcode26 escape format.
+ * @param str  text to print (NULL prints nothing)
+ * @note       Characters with code <= 32, '#' and backslash are written as
+ *             a backslash followed by three decimal digits.
+ */
 void
 print_escaped_string (const char *str)
 {
@@ -771,14 +805,21 @@ gen_dprint_nil (void)
 // Counter for generating unique label names
 static int label_counter = 0;
 
-// Returns a unique integer ID for labels
+/**
+ * @brief Returns a new unique number used to build label names.
+ * @return unique positive integer
+ */
 int
 codegen_next_label_id (void)
 {
   return ++label_counter;
 }
 
-// Generates the file header, global helper variables, and jumps to main
+/**
+ * @brief Starts the program: header, global helper variables, jump to main.
+ * @note  Defines GF@%tmp1..%tmp3 and GF@%retval, then JUMP $$main so that
+ *        the functions placed before @main are skipped.
+ */
 void
 codegen_program_start (void)
 {
@@ -794,8 +835,13 @@ codegen_program_start (void)
   gen_jump ("$$main");
 }
 
-
-// Generates all IFJ26 built-in functions
+/**
+ * @brief Generates all built-in functions and the $$wrap32 routine.
+ * @note  Built-ins read their arguments from LF@%arg0.. (after PUSHFRAME)
+ *        and return the result in GF@%retval. subStr exits with code 40 on
+ *        bad indexes; division by zero (57) and chr out of range (58) are
+ *        reported by the interpreter itself.
+ */
 void
 codegen_builtins (void)
 {
@@ -1053,6 +1099,13 @@ codegen_builtins (void)
 
 // ----------- control flow & function helpers -------------
 
+/**
+ * @brief Begins a function: label, PUSHFRAME, switch to the body buffer.
+ * @param func_name  function name (label becomes $u_<name>)
+ * @param is_main    true for @main (label $$main, creates its own frame)
+ * @note  The body is stored separately so that the DEFVARs of all locals
+ *        can be printed in front of it in codegen_func_end().
+ */
 void
 codegen_func_start (const char *func_name, bool is_main)
 {
@@ -1079,6 +1132,11 @@ codegen_func_start (const char *func_name, bool is_main)
   cur = &out_body;
 }
 
+/**
+ * @brief Ends a function: prints DEFVARs, then the body, then the epilogue.
+ * @param is_main  true for @main (POPFRAME and EXIT 0), false for others
+ *                 (return value () in GF@%retval, POPFRAME, RETURN)
+ */
 void
 codegen_func_end (bool is_main)
 {
@@ -1104,6 +1162,11 @@ codegen_func_end (bool is_main)
   in_main = false;
 }
 
+/**
+ * @brief Start of if: pops the condition and jumps to else when it is false.
+ * @param label_id  number from codegen_next_label_id()
+ * @pre   A bool is on top of the data stack.
+ */
 void
 codegen_if_start (int label_id)
 {
@@ -1113,6 +1176,10 @@ codegen_if_start (int label_id)
   gen_jumpifeqs (label);
 }
 
+/**
+ * @brief End of the then-branch: jump over else, define the else label.
+ * @param label_id  same number as in codegen_if_start()
+ */
 void
 codegen_if_else (int label_id)
 {
@@ -1123,6 +1190,10 @@ codegen_if_else (int label_id)
   gen_label (label_else);
 }
 
+/**
+ * @brief End of the whole if: defines the end label.
+ * @param label_id  same number as in codegen_if_start()
+ */
 void
 codegen_if_end (int label_id)
 {
@@ -1131,6 +1202,10 @@ codegen_if_end (int label_id)
   gen_label (label_end);
 }
 
+/**
+ * @brief Start of while: defines the label of the condition check.
+ * @param label_id  number from codegen_next_label_id()
+ */
 void
 codegen_while_start (int label_id)
 {
@@ -1139,6 +1214,11 @@ codegen_while_start (int label_id)
   gen_label (label_start);
 }
 
+/**
+ * @brief After the condition: leaves the loop when the condition is false.
+ * @param label_id  same number as in codegen_while_start()
+ * @pre   A bool is on top of the data stack.
+ */
 void
 codegen_while_cond (int label_id)
 {
@@ -1148,6 +1228,10 @@ codegen_while_cond (int label_id)
   gen_jumpifeqs (label_end);
 }
 
+/**
+ * @brief End of while: jumps back to the condition, defines the end label.
+ * @param label_id  same number as in codegen_while_start()
+ */
 void
 codegen_while_end (int label_id)
 {
@@ -1158,7 +1242,9 @@ codegen_while_end (int label_id)
   gen_label (label_end);
 }
 
-// Stack helpers for operations not natively available as stack instructions
+/**
+ * @brief Pops two strings and pushes their concatenation (left + right).
+ */
 void
 codegen_concat_stack (void)
 {
@@ -1168,6 +1254,7 @@ codegen_concat_stack (void)
   gen_pushs_var ("GF", "%tmp1");
 }
 
+/** @brief a <= b on the stack, implemented as NOT (a > b). */
 void
 codegen_les (void)
 {
@@ -1175,6 +1262,7 @@ codegen_les (void)
   gen_nots ();
 }
 
+/** @brief a >= b on the stack, implemented as NOT (a < b). */
 void
 codegen_ges (void)
 {
@@ -1182,6 +1270,7 @@ codegen_ges (void)
   gen_nots ();
 }
 
+/** @brief a != b on the stack, implemented as NOT (a == b). */
 void
 codegen_neqs (void)
 {
@@ -1192,8 +1281,13 @@ codegen_neqs (void)
 
 // ---------- local variables ----------
 
-// Registers a local variable of the current function. Its DEFVAR is printed
-// automatically at the beginning of the function. Safe to call twice.
+/**
+ * @brief Registers a local variable of the current function.
+ * @param name  IFJcode variable name (without the LF@ prefix)
+ * @note  Its DEFVAR is printed once at the start of the function, so a
+ *        variable is never defined inside a loop. Calling it twice with the
+ *        same name is safe.
+ */
 void
 codegen_declare_var (const char *name)
 {
@@ -1211,7 +1305,11 @@ codegen_declare_var (const char *name)
   vars_cnt++;
 }
 
-// val/var x = <expression>: the value must be on top of the data stack
+/**
+ * @brief Defines a variable and stores the value from the data stack in it.
+ * @param name  IFJcode variable name
+ * @pre   The initial value is on top of the data stack.
+ */
 void
 codegen_var_define (const char *name)
 {
@@ -1219,7 +1317,11 @@ codegen_var_define (const char *name)
   gen_pops ("LF", name);
 }
 
-// Parameter number `index` (0,1,..) of the current function
+/**
+ * @brief Declares a parameter and copies the argument into it.
+ * @param name   IFJcode name of the parameter
+ * @param index  position of the argument (0, 1, ...), read from LF@%arg<index>
+ */
 void
 codegen_func_param (const char *name, int index)
 {
@@ -1229,9 +1331,15 @@ codegen_func_param (const char *name, int index)
   gen_move_var ("LF", name, "LF", arg);
 }
 
-// IFJ26 allows shadowing (the same name in a sub-block), but DEFVAR of the
-// same name twice in one function is an error. Use this to get a unique
-// IFJcode name, e.g. x + scope 3 -> "x$3".
+/**
+ * @brief Builds a unique IFJcode name from a source name and a scope id.
+ * @param dst       output buffer
+ * @param size      size of @p dst
+ * @param name      variable name from the source program
+ * @param scope_id  number of the scope the variable belongs to
+ * @note  IFJ26 allows shadowing, DEFVAR of one name twice is an error, so
+ *        x in scope 3 becomes "x$3".
+ */
 void
 codegen_var_name (char *dst, size_t size, const char *name, int scope_id)
 {
@@ -1240,9 +1348,14 @@ codegen_var_name (char *dst, size_t size, const char *name, int scope_id)
 
 // ---------- calls and returns ----------
 
-// Call of a user function or a built-in function.
-// The `argc` arguments must already be on the data stack (first argument
-// pushed first). The result is left on the data stack.
+/**
+ * @brief Calls a user-defined or built-in function.
+ * @param name        function name
+ * @param argc        number of arguments
+ * @param is_builtin  true selects label $<name>, false selects $u_<name>
+ * @pre   The arguments are on the data stack, first argument pushed first.
+ * @post  The result is on top of the data stack.
+ */
 void
 codegen_call (const char *name, int argc, bool is_builtin)
 {
@@ -1261,7 +1374,11 @@ codegen_call (const char *name, int argc, bool is_builtin)
   gen_pushs_var ("GF", "%retval");
 }
 
-// return <expression>: the value is on top of the data stack
+/**
+ * @brief return <expression>: stores the value in GF@%retval and leaves.
+ * @pre   The value is on top of the data stack.
+ * @note  In @main it ends the program with EXIT 0.
+ */
 void
 codegen_return_value (void)
 {
@@ -1273,7 +1390,10 @@ codegen_return_value (void)
     gen_return ();
 }
 
-// return without value (Unit)
+/**
+ * @brief return without a value: result is () (nil), then leaves.
+ * @note  In @main it ends the program with EXIT 0.
+ */
 void
 codegen_return_unit (void)
 {
@@ -1285,14 +1405,14 @@ codegen_return_unit (void)
     gen_return ();
 }
 
-// pushes the value () of type Unit
+/** @brief Pushes the value () of type Unit onto the data stack. */
 void
 codegen_push_unit (void)
 {
   gen_pushs_nil ();
 }
 
-// throws away the value on top of the data stack (expression statement)
+/** @brief Drops the top of the data stack (expression used as statement). */
 void
 codegen_discard (void)
 {
@@ -1301,7 +1421,9 @@ codegen_discard (void)
 
 // ---------- expressions ----------
 
-// Int -> Double for the SECOND value from the top (the left operand)
+/**
+ * @brief Converts the second value from the top (left operand) Int -> Double.
+ */
 void
 codegen_int2float_second (void)
 {
@@ -1310,7 +1432,10 @@ codegen_int2float_second (void)
   gen_pushs_var ("GF", "%tmp1");
 }
 
-// unary minus; is_float selects 0.0 - x or 0 - x
+/**
+ * @brief Unary minus, computed as 0 - x (or 0.0 - x).
+ * @param is_float  true for Double, false for Int
+ */
 void
 codegen_neg (bool is_float)
 {
@@ -1323,8 +1448,11 @@ codegen_neg (bool is_float)
   gen_subs ();
 }
 
-// wraps the Int on top of the stack to 32 bits; call it after Int
-// ADDS / SUBS / MULS (and codegen_neg(false))
+/**
+ * @brief Wraps the Int on top of the stack to 32 bits (Scala semantics).
+ * @note  Call it after Int ADDS, SUBS, MULS and codegen_neg(false); the
+ *        interpreter computes in 64 bits.
+ */
 void
 codegen_wrap_int (void)
 {
@@ -1333,6 +1461,7 @@ codegen_wrap_int (void)
 
 // ---------- end of generation ----------
 
+/** @brief Releases all buffers and the variable list. */
 static void
 codegen_free (void)
 {
@@ -1347,7 +1476,7 @@ codegen_free (void)
   vars_cap = 0;
 }
 
-// success: prints the whole program
+/** @brief Success: prints the whole generated program to stdout. */
 void
 codegen_program_finish (void)
 {
@@ -1356,7 +1485,7 @@ codegen_program_finish (void)
   codegen_free ();
 }
 
-// compilation error: nothing is printed to stdout
+/** @brief Compilation error: discards everything, nothing is printed. */
 void
 codegen_abort (void)
 {
