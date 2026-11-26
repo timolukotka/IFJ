@@ -9,15 +9,105 @@
 #include "express.h"
 #include "codegen.h"
 
-//Global variable storing the currently processed token
+typedef struct {
+  Token *items;
+  size_t count;
+  size_t cap;
+  size_t pos;
+} TokenStream;
+
+typedef enum {
+  MODE_SYNTAX = 0,
+  MODE_INFER,
+  MODE_CODEGEN
+} PassMode;
+
+static TokenStream ts = { NULL, 0, 0, 0 };
 static Token current_token;
 
+static int ts_append(Token tok) {
+  if (ts.count >= ts.cap) {
+    size_t new_cap = ts.cap == 0 ? 128 : ts.cap * 2;
+    Token *new_items = realloc(ts.items, sizeof(Token) * new_cap);
+    if (new_items == NULL) {
+      return ERR_INTERNAL;
+    }
+    ts.items = new_items;
+    ts.cap = new_cap;
+  }
+  ts.items[ts.count++] = tok;
+  return ERR_OK;
+}
+
+static void ts_free(void) {
+  for (size_t i = 0; i < ts.count; i++) {
+    token_free(&ts.items[i]);
+  }
+  free(ts.items);
+  ts.items = NULL;
+  ts.count = 0;
+  ts.cap = 0;
+  ts.pos = 0;
+  current_token.type = TOKEN_NONE;
+  current_token.value.str_val = NULL;
+}
+
+static const Token *ts_cur(void) {
+  if (ts.pos < ts.count) {
+    return &ts.items[ts.pos];
+  }
+  return &ts.items[ts.count - 1];
+}
+
+static void ts_adv(void) {
+  if (ts.pos + 1 < ts.count) {
+    ts.pos++;
+  }
+  current_token = *ts_cur();
+}
+
+static int ts_tokenize_all(void) {
+  scanner_init();
+  for (;;) {
+    Token tok;
+    tok.type = TOKEN_NONE;
+    tok.value.str_val = NULL;
+    int rc = get_next_token(&tok);
+    if (rc != 0) {
+      token_free(&tok);
+      return rc;
+    }
+    int app_rc = ts_append(tok);
+    if (app_rc != ERR_OK) {
+      token_free(&tok);
+      return app_rc;
+    }
+    if (tok.type == TOKEN_EOF) {
+      break;
+    }
+  }
+  ts.pos = 0;
+  current_token = *ts_cur();
+  return ERR_OK;
+}
+
 /*
- *Fetches the next token from scanner while freeing the previous one
+ * Advances TokenStream cursor and updates current_token
  */
 static int next_token(void) {
-  token_free (&current_token);
-  return get_next_token(&current_token);
+  ts_adv();
+  return 0;
+}
+
+/*
+ * Wrapper over express.h parse_expression_tokens()
+ */
+static int parse_expr(PassMode mode, ExprResult *out) {
+  sym_table_t *st = (mode == MODE_SYNTAX) ? NULL : sem_get_symtable();
+  bool emit = (mode == MODE_CODEGEN);
+  int rc = parse_expression_tokens(ts.items, ts.count, &ts.pos, st, emit, out);
+  current_token = *ts_cur();
+  return rc;
 }
 
 static int parse_statement(void);
@@ -441,7 +531,7 @@ static int parse_var_def(void) {
   } else {
     //Right-hand side is an arithmetic/relational expression
     ExprResult expr_res;
-    result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
+    result = parse_expr(MODE_CODEGEN, &expr_res);
     if (result != 0) {
       free(var_name);
       return result;
@@ -521,7 +611,7 @@ static int parse_return(void) {
         return 1;
     } else {
       ExprResult expr_res;
-      result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
+      result = parse_expr(MODE_CODEGEN, &expr_res);
       if (result != 0)
         return result;
     }
@@ -610,7 +700,7 @@ static int parse_id_statement(void) {
       return 1;
 
     ExprResult expr_res;
-    result = parse_expression(&current_token, sem_get_symtable(), &expr_res);
+    result = parse_expr(MODE_CODEGEN, &expr_res);
     if (result != 0)
       return result;
 
@@ -867,30 +957,28 @@ int parse(void) {
   int result;
   int main_count = 0;
 
-  scanner_init();
+  result = ts_tokenize_all();
+  if (result != ERR_OK) {
+    ts_free();
+    codegen_abort();
+    return result;
+  }
+
   if (sem_init() != 0) {
+    ts_free();
     codegen_abort();
     return ERR_INTERNAL;
   }
 
-  current_token.type = TOKEN_NONE;
-  current_token.value.str_val = NULL;
-
-  //Initialize IFJcode26 generation and built-in functions
+  // Initialize IFJcode26 generation and built-in functions
   codegen_program_start();
   codegen_builtins();
-
-  if (next_token() != 0) {
-    codegen_abort();
-    sem_cleanup();
-    return 1;
-  }
-
+  
   result = parse_prolog();
   if (result != 0) {
     codegen_abort();
     sem_cleanup();
-    token_free(&current_token);
+    ts_free();
     return result;
   }
 
@@ -908,7 +996,7 @@ int parse(void) {
       if (main_count > 0) {
         codegen_abort();
         sem_cleanup();
-        token_free(&current_token);
+        ts_free();
         return 4;
       }
       main_count++;
@@ -931,7 +1019,7 @@ int parse(void) {
       if (current_token.type != TOKEN_KW_DEF) {
         codegen_abort();
         sem_cleanup();
-        token_free(&current_token);
+        ts_free();
         return 2;
       }
 
@@ -939,7 +1027,7 @@ int parse(void) {
       if (result != 0) {
         codegen_abort();
         sem_cleanup();
-        token_free(&current_token);
+        ts_free();
         return result;
       }
     } else if (current_token.type == TOKEN_KW_DEF) {
@@ -947,13 +1035,13 @@ int parse(void) {
       if (result != 0) {
         codegen_abort();
         sem_cleanup();
-        token_free(&current_token);
+        ts_free();
         return result;
       }
     } else {
       codegen_abort();
       sem_cleanup();
-      token_free(&current_token);
+      ts_free();
       return 2;
     }
   }
@@ -962,7 +1050,7 @@ int parse(void) {
   if (main_count == 0) {
     codegen_abort();
     sem_cleanup();
-    token_free(&current_token);
+    ts_free();
     return 3;
   }
 
@@ -971,13 +1059,13 @@ int parse(void) {
   if (result != 0) {
     codegen_abort();
     sem_cleanup();
-    token_free(&current_token);
+    ts_free();
     return result;
   }
 
   //Clean up semantic analyzer and print the complete generated program to stdout
   sem_cleanup();
-  token_free(&current_token);
+  ts_free();
   codegen_program_finish();
   return 0;
 }
