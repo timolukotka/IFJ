@@ -4,59 +4,110 @@
 \usepackage[T1]{fontenc}
 \usepackage[a4paper, margin=2.5cm]{geometry}
 \usepackage{array}
+\usepackage{fancyhdr}
+
+% Page numbering setup (starts on Page 1 after titlepage)
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[L]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
 
 \begin{document}
 
     % Title page
-\begin{titlepage}
-    \centering
+    \begin{titlepage}
+        \centering
 
-    \vspace*{0.5cm}
-    BRNO UNIVERSITY OF TECHNOLOGY \\
-    Faculty of Information Technology \\
-    Formal Languages and Compilers (IFJ)
+        \vspace*{0.5cm}
+        BRNO UNIVERSITY OF TECHNOLOGY \\
+        Faculty of Information Technology \\
+        Formal Languages and Compilers (IFJ)
 
-    \vspace{1.2cm}
-    {\LARGE \textbf{IFJ26 -- Implementation of the Imperative \\ Language Compiler} \par}
+        \vspace{1.2cm}
+        {\LARGE \textbf{IFJ26 -- Implementation of the Imperative \\ Language Compiler} \par}
 
-    \vspace{0.3cm}
-    {\large Project Documentation \par}
+        \vspace{0.3cm}
+        {\large Project Documentation \par}
 
-    \vspace{1.2cm}
-    \begin{flushleft}
-        \textbf{\large Project data}
-        \begin{itemize}
-            \item \textbf{Chosen Variant:} vv-BVS
-            \item \textbf{Implemented Extensions:} None
-            \item \textbf{Git Repository:} https://github.com/timolukotka/IFJ
-        \end{itemize}
+        \vspace{1.2cm}
+        \begin{flushleft}
+            \textbf{\large Project data}
+            \begin{itemize}
+                \item \textbf{Chosen Variant:} vv-BVS
+                \item \textbf{Implemented Extensions:} None
+                \item \textbf{Git Repository:} https://github.com/timolukotka/IFJ
+            \end{itemize}
 
-        \vspace{0.6cm}
-        \textbf{\large Team Members}
-    \end{flushleft}
+            \vspace{0.6cm}
+            \textbf{\large Team Members}
+        \end{flushleft}
 
-    \vspace{0.4cm}
-    \renewcommand{\arraystretch}{1.6}
-    \begin{tabular}{p{4.2cm} p{2.4cm} p{2.0cm} p{1.6cm}}
-        \hline
-        \textbf{Name} & \textbf{Login} & \textbf{ID} & \textbf{Share} \\
-        \hline
-        \textbf{Timotej Lukoťka} & \textbf{xlukott00} & 282630 & \textbf{25\%} \\
-        \hline
-        Timotej Vojtáš & xvojtat00 & 282662 & 25\% \\
-        \hline
-        Petronela Slanináková & xslanip00 & 282352 & 25\% \\
-        \hline
-        Matúš Heldi & xheldim00 & 282474 & 25\% \\
-        \hline
-    \end{tabular}
+        \vspace{0.4cm}
+        \renewcommand{\arraystretch}{1.6}
+        \begin{tabular}{p{4.2cm} p{2.4cm} p{2.0cm} p{1.6cm}}
+            \hline
+            \textbf{Name} & \textbf{Login} & \textbf{ID} & \textbf{Share} \\
+            \hline
+            \textbf{Timotej Lukoťka} & \textbf{xlukott00} & 282630 & \textbf{25\%} \\
+            \hline
+            Timotej Vojtáš & xvojtat00 & 282662 & 25\% \\
+            \hline
+            Petronela Slanináková & xslanip00 & 282352 & 25\% \\
+            \hline
+            Matúš Heldi & xheldim00 & 282474 & 25\% \\
+            \hline
+        \end{tabular}
 
-    \vfill
-    Brno, Academic Year 2026/2027
-    \vspace*{0.5cm}
-\end{titlepage}
+        \vfill
+        Brno, Academic Year 2026/2027
+        \vspace*{0.5cm}
+    \end{titlepage}
+
+% Left-align text
+    \raggedright
+    \setcounter{page}{1}
 
 % Page 1
-\section{Division of Work}
+    \section{Division of Work}
+
+    \subsection{Timotej Lukoťka (xlukott00)}
+    \begin{itemize}
+        \item Team lead and GitHub setup.
+        \item Lexical analysis in \texttt{scanner} and token identification.
+        \item Expression handling (\texttt{expression}) and dynamic string utilities (\texttt{dynamic\_string}).
+    \end{itemize}
+
+    \subsection{Timotej Vojtáš (xvojtat00)}
+    \begin{itemize}
+        \item Binary search tree (\texttt{bst}) and symbol table (\texttt{symtable} for the \texttt{vv-BVS} variant.)
+        \item Documentation and review.
+    \end{itemize}
+
+    \subsection{Petronela Slanináková (xslanip00)}
+    \begin{itemize}
+        \item Code generation (\texttt{codegen}).
+        \item Build configuration through \texttt{Makefile}.
+    \end{itemize}
+
+    \subsection{Matúš Heldi (xheldim00)}
+    \begin{itemize}
+        \item Syntactic analysis (\texttt{parser}).
+        \item Semantic analysis (\texttt{semantics}).
+    \end{itemize}
+
+    \newpage
+
+% TODO
+    \section{Architecture and Design}
+
+    \subsection{Lexical and Syntactic Analysis}
+
+    \subsection{Semantic Analysis and Symbol Table}
+
+    \subsection{Code Generation}
+
+    \newpage
+
+    \section{Testing and Verification}
 
 \end{document}
