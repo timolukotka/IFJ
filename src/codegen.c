@@ -1433,17 +1433,21 @@ codegen_int2float_second (void)
 }
 
 /**
- * @brief Unary minus, computed as 0 - x (or 0.0 - x).
- * @param is_float  true for Double, false for Int
+ * @brief Negates the Int or Float on top of the data stack.
+ * @param is_float true for Float, false for Int.
+ * @note  Float is multiplied by -1.0, so -0.0 keeps its sign.
  */
 void
 codegen_neg (bool is_float)
 {
-  gen_pops ("GF", "%tmp1");
   if (is_float)
-    gen_pushs_float (0.0);
-  else
-    gen_pushs_int (0);
+    {
+      gen_pushs_float (-1.0);
+      gen_muls ();
+      return;
+    }
+  gen_pops ("GF", "%tmp1");
+  gen_pushs_int (0);
   gen_pushs_var ("GF", "%tmp1");
   gen_subs ();
 }
