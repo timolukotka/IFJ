@@ -1,7 +1,12 @@
-/* Project IFJ26, Author: Matus Heldi (xheldim00) */
+/**
+ * @file parser.c
+ * @brief Three-pass LL parser, type inference and IFJcode26 codegen driver.
+ * Project: IFJ26 Compiler
+ * @author Matus Heldi <xheldim00>
+ */
 
 #include <stdio.h>
-#include  <stdlib.h>
+#include <stdlib.h>
 #include <string.h>
 #include "parser.h"
 #include "scanner.h"
@@ -9,6 +14,9 @@
 #include "express.h"
 #include "codegen.h"
 
+/**
+ * @brief Buffered token array and read cursor for multi-pass parsing.
+ */
 typedef struct {
   Token *items;
   size_t count;
@@ -16,17 +24,26 @@ typedef struct {
   size_t pos;
 } TokenStream;
 
+/**
+ * @brief Execution pass mode shared across statement and block helpers.
+ */
 typedef enum {
   MODE_SYNTAX = 0,
   MODE_INFER,
   MODE_CODEGEN
 } PassMode;
 
+/**
+ * @brief Formal parameter record parsed during Pass 1.
+ */
 typedef struct {
   char *name;
   TokenType type;
 } ParamDecl;
 
+/**
+ * @brief Function header info and token boundaries of its body.
+ */
 typedef struct {
   char *name;
   bool is_main;
@@ -40,20 +57,35 @@ typedef struct {
   size_t body_end;
 } FuncDecl;
 
+/**
+ * @brief Return status and trailing expression type of a parsed block.
+ */
 typedef struct {
   bool definitely_returns;
   sym_data_type_t implicit_type;
 } BlockInfo;
 
+/**
+ * @brief Dynamic list of all user functions found in Pass 1.
+ */
 typedef struct {
   FuncDecl *items;
   int count;
   int cap;
 } FuncList;
 
+/** @brief Token buffer for the whole input program. */
 static TokenStream ts = { NULL, 0, 0, 0 };
+
+/** @brief Collected functions used across Pass 1, 2 and 3. */
 static FuncList funcs = { NULL, 0, 0 };
 
+/**
+ * @brief Appends one token to the TokenStream buffer.
+ *
+ * @param tok Token to append (ownership moves into ts).
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on realloc failure.
+ */
 static int ts_append(Token tok) {
   if (ts.count >= ts.cap) {
     size_t new_cap = ts.cap == 0 ? 128 : ts.cap * 2;
@@ -68,6 +100,9 @@ static int ts_append(Token tok) {
   return ERR_OK;
 }
 
+/**
+ * @brief Frees all buffered tokens and resets the TokenStream.
+ */
 static void ts_free(void) {
   for (size_t i = 0; i < ts.count; i++) {
     token_free(&ts.items[i]);
@@ -79,6 +114,9 @@ static void ts_free(void) {
   ts.pos = 0;
 }
 
+/**
+ * @brief Frees the collected function list and all parameter strings.
+ */
 static void funcs_free(void) {
   for (int i = 0; i < funcs.count; i++) {
     free(funcs.items[i].name);
@@ -93,6 +131,12 @@ static void funcs_free(void) {
   funcs.cap = 0;
 }
 
+/**
+ * @brief Finds a parsed function declaration by name.
+ *
+ * @param name Function identifier.
+ * @return Pointer into funcs.items, or NULL if not found.
+ */
 static FuncDecl *find_func_decl(const char *name) {
   for (int i = 0; i < funcs.count; i++) {
     if (strcmp(funcs.items[i].name, name) == 0) {
@@ -102,6 +146,12 @@ static FuncDecl *find_func_decl(const char *name) {
   return NULL;
 }
 
+/**
+ * @brief Adds a completed FuncDecl to the global funcs array.
+ *
+ * @param decl Function declaration to store by value.
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on realloc failure.
+ */
 static int add_func_decl(FuncDecl *decl) {
   if (funcs.count >= funcs.cap) {
     int new_cap = funcs.cap == 0 ? 16 : funcs.cap * 2;
@@ -116,6 +166,14 @@ static int add_func_decl(FuncDecl *decl) {
   return ERR_OK;
 }
 
+/**
+ * @brief Appends a formal parameter to a temporary FuncDecl.
+ *
+ * @param f Target function declaration.
+ * @param name Parameter name.
+ * @param type Parameter type token.
+ * @return ERR_OK on success, or ERR_INTERNAL (99) on allocation failure.
+ */
 static int func_add_param(FuncDecl *f, const char *name, TokenType type) {
   if (f->param_cnt >= f->param_cap) {
     int new_cap = f->param_cap == 0 ? 8 : f->param_cap * 2;
@@ -135,6 +193,11 @@ static int func_add_param(FuncDecl *f, const char *name, TokenType type) {
   return ERR_OK;
 }
 
+/**
+ * @brief Frees a partially built FuncDecl on Pass 1 error paths.
+ *
+ * @param f Temporary FuncDecl to clean up.
+ */
 static void free_func_decl_temp(FuncDecl *f) {
   free(f->name);
   for (int i = 0; i < f->param_cnt; i++) {
@@ -143,6 +206,11 @@ static void free_func_decl_temp(FuncDecl *f) {
   free(f->params);
 }
 
+/**
+ * @brief Returns the current token without moving the cursor.
+ *
+ * @return Pointer to current Token (clamped to EOF).
+ */
 static const Token *ts_cur(void) {
   if (ts.pos < ts.count) {
     return &ts.items[ts.pos];
@@ -150,6 +218,12 @@ static const Token *ts_cur(void) {
   return &ts.items[ts.count - 1];
 }
 
+/**
+ * @brief Looks ahead by offset tokens without moving the cursor.
+ *
+ * @param offset Number of tokens ahead of ts.pos.
+ * @return Pointer to lookahead Token (clamped to EOF).
+ */
 static const Token *ts_peek(size_t offset) {
   if (ts.pos + offset < ts.count) {
     return &ts.items[ts.pos + offset];
@@ -157,12 +231,20 @@ static const Token *ts_peek(size_t offset) {
   return &ts.items[ts.count - 1];
 }
 
+/**
+ * @brief Advances the TokenStream cursor by one token.
+ */
 static void ts_adv(void) {
   if (ts.pos + 1 < ts.count) {
     ts.pos++;
   }
 }
 
+/**
+ * @brief Reads all tokens from scanner into ts and resets cursor to start.
+ *
+ * @return ERR_OK on success, ERR_LEX (1), or ERR_INTERNAL (99).
+ */
 static int ts_tokenize_all(void) {
   scanner_init();
   for (;;) {
@@ -187,6 +269,13 @@ static int ts_tokenize_all(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Allocates and builds the mangled codegen name (e.g. "x$2") for a variable.
+ *
+ * @param name Source variable name.
+ * @param out_cg_name Output heap-allocated codegen name (caller frees).
+ * @return ERR_OK, ERR_SEM_UNDEF (3), ERR_SEM_TYPE (6), or ERR_INTERNAL (99).
+ */
 static int get_cg_var_alloc(const char *name, char **out_cg_name) {
   size_t need = strlen(name) + 32;
   char *buf = malloc(need);
@@ -202,14 +291,17 @@ static int get_cg_var_alloc(const char *name, char **out_cg_name) {
   return ERR_OK;
 }
 
-/*
- * Wrapper over express.h parse_expression_tokens()
+/**
+ * @brief Parses an expression via express.h according to the current pass mode.
+ *
+ * @param mode Pass mode (syntax only, infer, or codegen).
+ * @param out Populated expression result (type and constness).
+ * @return ERR_OK or parser/semantic error code.
  */
 static int parse_expr(PassMode mode, ExprResult *out) {
   sym_table_t *st = (mode == MODE_SYNTAX) ? NULL : sem_get_symtable();
   bool emit = (mode == MODE_CODEGEN);
   return parse_expression_tokens(ts.items, ts.count, &ts.pos, st, emit, out);
-
 }
 
 static int infer_function(FuncDecl *f);
@@ -217,24 +309,39 @@ static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, Block
 static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret);
 static int parse_rhs(PassMode mode, sym_data_type_t *out_type);
 
-/*
- *Checks if the given token represents a valid IFJ26 data type
+/**
+ * @brief Checks if the token is a valid IFJ26 data type keyword.
+ *
+ * @param type Token type to test.
+ * @return True for Int, Double, String or Unit.
  */
 static bool is_type_tok(TokenType type) {
-  return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE || type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
+  return (type == TOKEN_TYPE_INT || type == TOKEN_TYPE_DOUBLE ||
+          type == TOKEN_TYPE_STRING || type == TOKEN_TYPE_UNIT);
 }
 
-/*
- * Checks whether token ends a statement
+/**
+ * @brief Checks whether a token ends a simple statement.
+ *
+ * @param t Token type to check.
+ * @return True for newline, semicolon, dedent or EOF.
  */
 static bool is_stmt_end(TokenType t) {
   return (t == TOKEN_NEWLINE || t == TOKEN_SEMICOLON || t == TOKEN_DEDENT || t == TOKEN_EOF);
 }
 
-/*
- * Parses a single statement (val/var, return, if, while, id, literal/group)
+/**
+ * @brief Parses a single statement (val/var, return, if, while, assign, call or expr).
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param keep_value True if trailing expression value should stay on stack in codegen.
+ * @param out_returned Set to true if statement guarantees a return on all paths.
+ * @param out_val_type Set to value type for expression statements.
+ * @return ERR_OK on success or compiler error code.
  */
-static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *out_returned, sym_data_type_t *out_val_type) {
+static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value,
+                      bool *out_returned, sym_data_type_t *out_val_type) {
   *out_returned = false;
   *out_val_type = TYPE_UNIT;
   const Token *tok = ts_cur();
@@ -590,8 +697,13 @@ static int parse_stmt(PassMode mode, FuncDecl *cur_fn, bool keep_value, bool *ou
   return ERR_SYNTAX;
 }
 
-/*
- * Parses call arguments starting at '(', checks count & types, emits stack pushes
+/**
+ * @brief Parses call arguments starting at '(', checks types and emits stack pushes.
+ *
+ * @param mode Current pass mode.
+ * @param func_name Called function identifier.
+ * @param out_ret Set to return type of func_name.
+ * @return ERR_OK on success or compiler error code.
  */
 static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_type_t *out_ret) {
   // Assumes ts_cur() is at TOKEN_LPAREN
@@ -744,8 +856,12 @@ static int parse_and_check_call(PassMode mode, const char *func_name, sym_data_t
   return ERR_OK;
 }
 
-/*
- * Parses right-hand side of declaration, assignment or return: call or expression
+/**
+ * @brief Parses right-hand side of a declaration, assignment or return.
+ *
+ * @param mode Current pass mode.
+ * @param out_type Set to type of the called function or expression.
+ * @return ERR_OK on success or compiler error code.
  */
 static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
   if (ts_cur()->type == TOKEN_IDENTIFIER && ts_peek(1)->type == TOKEN_LPAREN) {
@@ -762,6 +878,11 @@ static int parse_rhs(PassMode mode, sym_data_type_t *out_type) {
   return ERR_OK;
 }
 
+/**
+ * @brief Checks if another statement follows after semicolons on the same line.
+ *
+ * @return True if at least one more statement follows on this line.
+ */
 static bool line_has_more_stmts_in_block(void) {
   // Look ahead across semicolons to check if another statement follows in this block
   if (ts_cur()->type != TOKEN_SEMICOLON) {
@@ -775,6 +896,15 @@ static bool line_has_more_stmts_in_block(void) {
   return after != TOKEN_NEWLINE && after != TOKEN_DEDENT && after != TOKEN_EOF;
 }
 
+/**
+ * @brief Parses an indented block delimited by INDENT and DEDENT.
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param is_func_body True for a top-level function body (scope managed by caller).
+ * @param out Populated block summary (return guarantee and last expression type).
+ * @return ERR_OK on success or compiler error code.
+ */
 static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, BlockInfo *out) {
   out->definitely_returns = false;
   out->implicit_type = TYPE_UNIT;
@@ -907,6 +1037,14 @@ static int parse_block(PassMode mode, FuncDecl *cur_fn, bool is_func_body, Block
   return ERR_OK;
 }
 
+/**
+ * @brief Parses a single-line function body after '='.
+ *
+ * @param mode Current pass mode.
+ * @param cur_fn Enclosing function metadata.
+ * @param out Populated block summary with the body's type.
+ * @return ERR_OK on success or compiler error code.
+ */
 static int parse_single_line_body(PassMode mode, FuncDecl *cur_fn, BlockInfo *out) {
   out->definitely_returns = false;
   out->implicit_type = TYPE_UNIT;
@@ -947,12 +1085,19 @@ static int parse_single_line_body(PassMode mode, FuncDecl *cur_fn, BlockInfo *ou
   return ERR_OK;
 }
 
+/**
+ * @brief Parses the mandatory program prolog "import ifj26.*".
+ *
+ * @return ERR_OK on success, or ERR_SYNTAX (2) if missing or malformed.
+ */
 static int parse_prolog_p1(void) {
   while (ts_cur()->type == TOKEN_NEWLINE) {
     ts_adv();
   }
 
-  if (ts_cur()->type != TOKEN_KW_IMPORT) return ERR_SYNTAX;
+  if (ts_cur()->type != TOKEN_KW_IMPORT) {
+    return ERR_SYNTAX;
+  }
   ts_adv();
 
   if (ts_cur()->type != TOKEN_IDENTIFIER || strcmp(ts_cur()->value.str_val, "ifj26") != 0) {
@@ -960,10 +1105,14 @@ static int parse_prolog_p1(void) {
   }
   ts_adv();
 
-  if (ts_cur()->type != TOKEN_DOT) return ERR_SYNTAX;
+  if (ts_cur()->type != TOKEN_DOT) {
+    return ERR_SYNTAX;
+  }
   ts_adv();
 
-  if (ts_cur()->type != TOKEN_MUL) return ERR_SYNTAX;
+  if (ts_cur()->type != TOKEN_MUL) {
+    return ERR_SYNTAX;
+  }
   ts_adv();
 
   if (ts_cur()->type != TOKEN_NEWLINE && ts_cur()->type != TOKEN_EOF) {
@@ -973,6 +1122,12 @@ static int parse_prolog_p1(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Parses a function header and syntax-checks its body during Pass 1.
+ *
+ * @param is_main True if preceded by @main annotation.
+ * @return ERR_OK on success or compiler error code.
+ */
 static int parse_func_p1(bool is_main) {
   FuncDecl decl;
   memset(&decl, 0, sizeof(decl));
@@ -1097,6 +1252,11 @@ static int parse_func_p1(bool is_main) {
   return ERR_OK;
 }
 
+/**
+ * @brief Runs Pass 1: parses prolog and all function declarations syntactically.
+ *
+ * @return ERR_OK on success, or syntax/internal error code.
+ */
 static int run_pass1_syntax(void) {
   int rc = parse_prolog_p1();
   if (rc != ERR_OK) {
@@ -1136,6 +1296,11 @@ static int run_pass1_syntax(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Registers all collected function signatures into the symbol table.
+ *
+ * @return ERR_OK on success, or semantic error (3, 4, 5, 6, 99).
+ */
 static int register_all_headers(void) {
   int main_count = 0;
 
@@ -1176,6 +1341,12 @@ static int register_all_headers(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Enters a function scope and binds its formal parameters as local vals.
+ *
+ * @param f Function declaration whose parameters are pushed.
+ * @return ERR_OK on success or error code on failure.
+ */
 static int prepare_func_scope(FuncDecl *f) {
   if (sem_enter_scope() != ERR_OK) {
     return ERR_INTERNAL;
@@ -1196,6 +1367,12 @@ static int prepare_func_scope(FuncDecl *f) {
   return ERR_OK;
 }
 
+/**
+ * @brief Infers the return type of a function without explicit annotation (Pass 2).
+ *
+ * @param f Function declaration to analyze.
+ * @return ERR_OK on success or semantic error code.
+ */
 static int infer_function(FuncDecl *f) {
   size_t saved_pos = ts.pos;
   sem_set_func_infer_state(f->name, INF_VISITING, TYPE_UNIT);
@@ -1229,6 +1406,11 @@ static int infer_function(FuncDecl *f) {
   return ERR_OK;
 }
 
+/**
+ * @brief Runs Pass 2: infers return types for all unannotated functions.
+ *
+ * @return ERR_OK on success or semantic error code.
+ */
 static int run_pass2_inference(void) {
   for (int i = 0; i < funcs.count; i++) {
     FuncDecl *f = &funcs.items[i];
@@ -1242,6 +1424,11 @@ static int run_pass2_inference(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Runs Pass 3: performs final semantic checks and emits IFJcode26 output.
+ *
+ * @return ERR_OK on success or compiler error code.
+ */
 static int run_pass3_codegen(void) {
   codegen_program_start();
   codegen_builtins();
@@ -1309,6 +1496,11 @@ static int run_pass3_codegen(void) {
   return ERR_OK;
 }
 
+/**
+ * @brief Entry point of the compiler frontend: tokenize, Pass 1-3 and cleanup.
+ *
+ * @return ERR_OK (0) on success or official compiler exit code.
+ */
 int parse(void) {
   int rc = ts_tokenize_all();
   if (rc != ERR_OK) {
