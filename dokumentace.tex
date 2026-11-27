@@ -5,6 +5,8 @@
 \usepackage[a4paper, margin=2.5cm]{geometry}
 \usepackage{array}
 \usepackage{fancyhdr}
+\usepackage{graphicx}
+\usepackage{float}
 
 % Page numbering setup (starts on Page 1 after titlepage)
 \pagestyle{fancy}
@@ -120,6 +122,13 @@
 
 % TODO
     \section{Architecture and Design}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.95\textwidth]{architecture.pdf}
+        \caption{Compiler architecture.}
+        \label{fig:architecture}
+    \end{figure}
 
     \subsection{Lexical and Syntactic Analysis}
 
