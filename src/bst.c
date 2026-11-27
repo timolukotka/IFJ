@@ -1,3 +1,10 @@
+/**
+- @file bst.c
+- @brief Implementation of the AVL tree (Weigth-Balanced Binary Search Tree)
+- Project: IFJ26 Compiler
+- @author <Timotej Vojtas> <xvojtat00>
+ */
+
 #include "bst.h"
 #include <stdlib.h>
 #include <string.h>

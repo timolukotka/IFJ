@@ -1,3 +1,10 @@
+/**
+* @file symtable.c
+ * @brief Implementation of the table of symbols
+ * Project: IFJ26 Compiler
+ * @author <Timotej Vojtas> <xvojtat00>
+ */
+
 #include <stdio.h>
 #include "bst.h"
 #include "symtable.h"
