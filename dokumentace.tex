@@ -380,14 +380,35 @@
 
     \clearpage
 
-    \subsection{Code Generation}
-
     \subsection{Module Overview}
+
+        \begin{description}
+            \item[\texttt{dynamic\_string.h / dynamic\_string.c}] Implements a growable null-terminated character buffer with capacity doubling and ownership transfer (\texttt{ds\_take}) used by the scanner to accumulate identifiers and string literals without fixed length limits.
+            \item[\texttt{scanner.h / scanner.c}] Implements the deterministic finite-state lexical analyzer reading from \texttt{stdin}, including nested block comments, raw multiline strings, numeric literal validation, and an indentation stack generating \texttt{INDENT}, \texttt{DEDENT}, and \texttt{NEWLINE} tokens.
+            \item[\texttt{express.h / express.c}] Implements the bottom-up operator-precedence expression parser with type checking, implicit \texttt{Int}-to-\texttt{Double} promotion, and stack-based IFJcode26 emission over both token streams and buffered token arrays.
+            \item[\texttt{parser.h / parser.c}] Controls the entire compilation process through a single \texttt{parse()} function, first collecting all tokens from the scanner into an array and then processing the code in three passes: checking syntax and collecting function headers in the first pass, inferring missing return types in the second, and completing remaining checks and triggering \texttt{IFJcode26} generation in the third.
+            \item[\texttt{semantics.h / semantics.c}] Handles semantic analysis over the symbol table to track active variables and functions in each block, registers built-in functions, and enforces rules such as redefinitions, writes to \texttt{val} variables, invalid function call arguments, \texttt{@main} signature requirements, and allowed \texttt{Int}-to-\texttt{Double} conversions.
+            \item[\texttt{codegen.h / codegen.c}] Buffers and prints target \texttt{IFJcode26} instructions to \texttt{stdout}, placing all \texttt{DEFVAR} declarations at the start of each function, appending scope IDs to variable names, handling stack-based calls and built-in functions, and wrapping 32-bit integer overflow using \texttt{\$\$wrap32}.
+            \item[\texttt{symtable.h / symtable.c}] Implements the scoped symbol table as a stack of binary search trees supporting nested block entry/exit and local redefinition checks. A slight divertion from the IAL taught functions for the Symbol Table was used combining the functions for checking whether a symbol is already inside a tree and returning the data from it
+            \item[\texttt{bst.h / bst.c}] Implements the height-balanced binary search tree (AVL) with single and double rotations used to store symbol records within each scope level, which was heavily inspired by IAL lectures.
+        \end{description}
+
 
     \section{AI Tools Disclosure}
 
-    \begin{thebibliography}{9}
+    \begin{itemize}
+        \item \textbf{Tools Used:} Claude and Gemini.
+        \item \textbf{Clarification and Lookup:} We all used AI to clarify parts of the assignment specification and to look up C language mechanics and LaTeX syntax.
+        \item \textbf{Code Generation:} Only a few small fragments of code were generated with AI assistance, and each of those is marked with a comment directly in the source code along with the prompt used. We strictly refrained from using AI to generate code in the \texttt{bst} module.
+        \item \textbf{Code Review, Debugging, and Workflow:} AI helped us review code, track down bugs, understand key programming concepts, coordinate teamwork, use Git properly (such as branching, pull requests, and reverting bad merges), and maintain accountable programming practices.
+        \item \textbf{Problems and Modifications:} AI suggestions occasionally misunderstood project-specific constraints from the IFJ26 specification or introduced subtle pointer bugs, so generated outputs were always checked against the specification, modified manually, and verified with \texttt{Valgrind} and our test suite.
+        \item \textbf{Personal Experience with AI:} During this project, AI was used for a review of proposed \texttt{symtable} data structures, only later have we found out that the declared, agreed upon data structure \texttt{sym\_data\_t} lacked \texttt{scope\_id} element.
+    \end{itemize}
 
+    \begin{thebibliography}{9}
+        \bibitem{ifj26} Ondryáš, O., Křivka, Z.: \emph{Zadání projektu z předmětů IFJ a IAL}. FIT BUT in Brno, 2026.
+        \bibitem{ifj26spec} Ondryáš, O., Křivka, Z.: \emph{Specifikace jazyka IFJ26 a cílového jazyka IFJcode26}. FIT BUT in Brno, 2026.
+        \bibitem{ial6} Hranický, R.: \emph{IAL-6 přednáška: Vyhledávací tabulky II.} FIT BUT in Brno, 2026.
     \end{thebibliography}
 
 \end{document}
