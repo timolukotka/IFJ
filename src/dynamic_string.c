@@ -29,6 +29,7 @@ int ds_init(DynamicString *ds)
     return DS_SUCCESS;
 }
 
+/* AI-assisted. Prompt: "write ds_append_char and ds_append_cstr so they double the buffer capacity with realloc when full and return 99 if it fails" */
 int ds_append_char(DynamicString *ds, char c)
 {
     if (ds == NULL || ds->data == NULL) {

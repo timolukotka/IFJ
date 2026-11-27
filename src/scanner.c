@@ -160,6 +160,7 @@ static int skip_block_comment(bool *had_newline)
  * @brief Checks that only horizontal whitespace and further comments precede
  * '\n' or EOF after a multiline block comment. Leaves '\n' or EOF in the stream.
  */
+/* AI-assisted. Prompt: "after a multiline block comment make sure only spaces or more comments come before newline or EOF, otherwise return lexical error 1" */
 static int expect_eol_after_multiline_comment(void)
 {
     for (;;) {
@@ -198,6 +199,7 @@ static int expect_eol_after_multiline_comment(void)
  * Continuation lines must be indented strictly more than the start of the
  * logical line (a standalone closing ')' aligned with the logical line start is allowed).
  */
+/* AI-assisted. Prompt: "check indentation on wrapped lines inside parentheses  leading tab should return error 1 and not enough spaces should return syntax error 2 unless it's just the closing paren" */
 static int check_paren_continuation_indent(void)
 {
     int indent_cols = 0;
@@ -525,6 +527,7 @@ static bool is_digit(int c)
  * @return 0 on success, 1 if the run is empty or an underscore is misplaced,
  *         99 on allocation failure.
  */
+/* AI-assisted. Prompt: "read digits into DynamicString and allow underscores only between two digits, skip saving the underscores into the buffer" */
 static int read_digit_run(DynamicString *ds)
 {
     int c = next_char();
@@ -755,6 +758,7 @@ static int read_single_line_string(DynamicString *ds)
  *
  * @return 0 on success, 1 if EOF is reached before closing, 99 on allocation failure.
  */
+/* AI-assisted. Prompt: "handle raw multiline strings with triple quotes where 4+ quotes in a row keep the extra quotes inside the string and close on the last 3" */
 static int read_multiline_string(DynamicString *ds)
 {
     int c = next_char();
@@ -1055,6 +1059,7 @@ void token_free(Token *token)
     token->column = 0;
 }
 
+/* AI-assisted. Prompt: "write a switch in token_type_to_string that returns the string name for every TokenType enum value" */
 const char *token_type_to_string(TokenType type)
 {
     switch (type) {

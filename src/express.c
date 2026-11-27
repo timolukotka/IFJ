@@ -137,6 +137,7 @@ typedef struct {
     size_t capacity;
 } ExprStack;
 
+/* AI-assisted. Prompt: "write stack_reserve so ExprStack doubles its capacity with realloc when needed and returns 99 if realloc fails" */
 static int stack_reserve(ExprStack *stack, size_t needed)
 {
     if (needed <= stack->capacity) {
@@ -204,6 +205,7 @@ static int stack_top_terminal_index(const ExprStack *stack)
     return -1;
 }
 
+/* AI-assisted. Prompt: "insert the handle marker right after the top terminal in ExprStack using memmove to shift the items above it" */
 static int stack_insert_handle_after_top_terminal(ExprStack *stack)
 {
     int top_term = stack_top_terminal_index(stack);
@@ -259,6 +261,7 @@ static const Token expr_synthetic_eof = {
 /**
  * @brief Returns the current lookahead token without advancing the source.
  */
+/* AI-assisted. Prompt: "make an ExprSource wrapper so the expression parser can read either from the scanner stream or from a Token array without freeing array tokens" */
 static const Token *expr_source_current(const ExprSource *src)
 {
     if (src->is_stream) {
@@ -288,6 +291,7 @@ static int expr_source_advance(ExprSource *src)
 /**
  * @brief Resolves type, constness, and symbol scope ID for an operand token.
  */
+/* AI-assisted. Prompt: "write resolve_operand_token to get type, const flag, and scope_id for literals and variables using symtable_search, returning 3 if undefined or 6 if it's a function" */
 static int resolve_operand_token(const Token *tok,
                                  sym_table_t *symtable,
                                  bool check_types,
@@ -418,6 +422,7 @@ static int check_binary_type(TokenType op,
 /**
  * @brief Emits an IFJcode26 push instruction for an operand token.
  */
+/* AI-assisted. Prompt: "emit PUSHS for literals and scoped variables using codegen_var_name with a 256-byte local buffer and malloc fallback if the name is too long" */
 static int emit_push_operand(const Token *tok, int scope_id)
 {
     switch (tok->type) {
@@ -465,6 +470,7 @@ static void emit_unary_op(TokenType op, sym_data_type_t type)
     }
 }
 
+/* AI-assisted. Prompt: "write emit_binary_op to generate IFJcode26 stack ops for all binary operators, convert int to double when mixed, concat strings on +, and wrap int results" */
 static void emit_binary_op(TokenType op,
                            sym_data_type_t left,
                            sym_data_type_t right,
@@ -772,6 +778,7 @@ int parse_expression(Token *lookahead, sym_table_t *symtable, ExprResult *result
     return parse_expression_core(&src, symtable, true, true, result);
 }
 
+/* AI-assisted. Prompt: "add parse_expression_tokens over a Token array so parser can run pass 1 syntax-only, pass 2 type inference without codegen, and pass 3 with codegen" */
 int parse_expression_tokens(const Token *tokens,
                             size_t token_count,
                             size_t *pos,
