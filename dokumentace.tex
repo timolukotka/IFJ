@@ -9,7 +9,7 @@
 \usepackage{float}
 \usepackage{amsmath}
 
-% Page numbering setup (starts on Page 1 after titlepage)
+% Page numbering setup
 \pagestyle{fancy}
 \fancyhf{}
 \fancyfoot[L]{\thepage}
@@ -121,7 +121,6 @@
         \item \textbf{Formatter and Style:} We used \texttt{clang-format} based on the GNU style preset. Our indent is only 2 spaces for a more concise view.
     \end{itemize}
 
-% TODO
     \section{Architecture and Design}
 
     \begin{figure}[H]
@@ -132,7 +131,7 @@
     \end{figure}
 
     \begin{itemize}
-        \item Main upon start calls function \texttt{parse} from module \texttt{parser} which then processes input from \texttt{stdin} by requesting tokens from lexical analyzer \texttt{scanner.c} right away. Lexical analyzer is supported by \texttt{dynamic\_string.c}.
+        \item Main upon start calls function \texttt{parse} from module \texttt{parser}, which first reads all tokens from lexical analyzer \texttt{scanner.c} (supported by \texttt{dynamic\_string.c}) into a \texttt{TokenStream} array before running the compilation passes.
         \item Parser uses precedence parser (\texttt{express.c}) to parse expression. If the syntax is valid, the structures are passed to \texttt{semantics.c}.
         \item Semantic analyzer (\texttt{semantics.c}) checks declaration scopes, variable types and function signatures using module \texttt{symtable}. This symbol table uses a stack of AVL trees from module \texttt{bst}.
         \item If the semantics are validated, then the structures are passed to \texttt{codegen.c} which generates the target \texttt{IFJcode26} instructions and prints them to \texttt{stdout}.
@@ -259,8 +258,8 @@
 
     \noindent\textbf{Implementation notes:}
     \begin{itemize}
-        \item In the LL(1) grammar, a leading identifier \texttt{id} in \texttt{<SimpleStmt>} and \texttt{<Rhs>} is left-factored via \texttt{<StmtId>} and \texttt{<RhsId>}. In \texttt{parser.c}, \texttt{parse\_id\_statement()} consumes the identifier into a temporary string and inspects the following token (\texttt{current\_token}) to discern between assignment (\texttt{=}), function call (\texttt{(}), identifier (\texttt{NL}), or arithmetic expression.
-        \item The non-terminals \texttt{<Expr>}, \texttt{<ExprNoId>}, and \texttt{<ExprStmt>} correspond to calls to the precedence analyzer (\texttt{parse\_expression()} in \texttt{express.c}), where \texttt{is\_statement\_start()} in \texttt{parser.c} disallows unary \texttt{-} at the start of a standalone expression statement. Relational conditions in \texttt{if} and \texttt{while} statements are handled by \texttt{parse\_condition()} in \texttt{parser.c}.
+        \item In the LL(1) grammar, a leading identifier \texttt{id} in \texttt{<SimpleStmt>} and \texttt{<Rhs>} is left-factored via \texttt{<StmtId>} and \texttt{<RhsId>}. In \texttt{parser.c}, \texttt{parse\_stmt()} and \texttt{parse\_rhs()} inspect the current and lookahead tokens (\texttt{ts\_cur()} and \texttt{ts\_peek(1)}) to discern between assignment (\texttt{=}), function call (\texttt{(}), identifier (\texttt{NL}), or arithmetic expression.
+        \item The non-terminals \texttt{<Expr>}, \texttt{<ExprNoId>}, and \texttt{<ExprStmt>} correspond to calls to \texttt{parse\_expr()} in \texttt{parser.c}, which delegates expression evaluation to \texttt{parse\_expression\_tokens()} in \texttt{express.c} and disallows unary \texttt{-} at the start of a standalone expression statement.
     \end{itemize}
 
     \subsubsection{LL(1) Parsing Table}
@@ -382,16 +381,16 @@
 
     \subsection{Module Overview}
 
-        \begin{description}
-            \item[\texttt{dynamic\_string.h / dynamic\_string.c}] Implements a growable null-terminated character buffer with capacity doubling and ownership transfer (\texttt{ds\_take}) used by the scanner to accumulate identifiers and string literals without fixed length limits.
-            \item[\texttt{scanner.h / scanner.c}] Implements the deterministic finite-state lexical analyzer reading from \texttt{stdin}, including nested block comments, raw multiline strings, numeric literal validation, and an indentation stack generating \texttt{INDENT}, \texttt{DEDENT}, and \texttt{NEWLINE} tokens.
-            \item[\texttt{express.h / express.c}] Implements the bottom-up operator-precedence expression parser with type checking, implicit \texttt{Int}-to-\texttt{Double} promotion, and stack-based IFJcode26 emission over both token streams and buffered token arrays.
-            \item[\texttt{parser.h / parser.c}] Controls the entire compilation process through a single \texttt{parse()} function, first collecting all tokens from the scanner into an array and then processing the code in three passes: checking syntax and collecting function headers in the first pass, inferring missing return types in the second, and completing remaining checks and triggering \texttt{IFJcode26} generation in the third.
-            \item[\texttt{semantics.h / semantics.c}] Handles semantic analysis over the symbol table to track active variables and functions in each block, registers built-in functions, and enforces rules such as redefinitions, writes to \texttt{val} variables, invalid function call arguments, \texttt{@main} signature requirements, and allowed \texttt{Int}-to-\texttt{Double} conversions.
-            \item[\texttt{codegen.h / codegen.c}] Buffers and prints target \texttt{IFJcode26} instructions to \texttt{stdout}, placing all \texttt{DEFVAR} declarations at the start of each function, appending scope IDs to variable names, handling stack-based calls and built-in functions, and wrapping 32-bit integer overflow using \texttt{\$\$wrap32}.
-            \item[\texttt{symtable.h / symtable.c}] Implements the scoped symbol table as a stack of binary search trees supporting nested block entry/exit and local redefinition checks. A slight divertion from the IAL taught functions for the Symbol Table was used combining the functions for checking whether a symbol is already inside a tree and returning the data from it
-            \item[\texttt{bst.h / bst.c}] Implements the height-balanced binary search tree (AVL) with single and double rotations used to store symbol records within each scope level, which was heavily inspired by IAL lectures.
-        \end{description}
+    \begin{description}
+        \item[\texttt{dynamic\_string.h / dynamic\_string.c}] Implements a growable null-terminated character buffer with capacity doubling and ownership transfer (\texttt{ds\_take}) used by the scanner to accumulate identifiers and string literals without fixed length limits.
+        \item[\texttt{scanner.h / scanner.c}] Implements the deterministic finite-state lexical analyzer reading from \texttt{stdin}, including nested block comments, raw multiline strings, numeric literal validation, and an indentation stack generating \texttt{INDENT}, \texttt{DEDENT}, and \texttt{NEWLINE} tokens.
+        \item[\texttt{express.h / express.c}] Implements the bottom-up operator-precedence expression parser with type checking, implicit \texttt{Int}-to-\texttt{Double} promotion, and stack-based IFJcode26 emission over both token streams and buffered token arrays.
+        \item[\texttt{parser.h / parser.c}] Controls the entire compilation process through a single \texttt{parse()} function, first collecting all tokens from the scanner into an array and then processing the code in three passes: checking syntax and collecting function headers in the first pass, inferring missing return types in the second, and completing remaining checks and triggering \texttt{IFJcode26} generation in the third.
+        \item[\texttt{semantics.h / semantics.c}] Handles semantic analysis over the symbol table to track active variables and functions in each block, registers built-in functions, and enforces rules such as redefinitions, writes to \texttt{val} variables, invalid function call arguments, \texttt{@main} signature requirements, and allowed \texttt{Int}-to-\texttt{Double} conversions.
+        \item[\texttt{codegen.h / codegen.c}] Buffers and prints target \texttt{IFJcode26} instructions to \texttt{stdout}, placing all \texttt{DEFVAR} declarations at the start of each function, appending scope IDs to variable names, handling stack-based calls and built-in functions, and wrapping 32-bit integer overflow using \texttt{\$\$wrap32}.
+        \item[\texttt{symtable.h / symtable.c}] Implements the scoped symbol table as a stack of binary search trees supporting nested block entry/exit and local redefinition checks. A slight divertion from the IAL taught functions for the Symbol Table was used combining the functions for checking whether a symbol is already inside a tree and returning the data from it
+        \item[\texttt{bst.h / bst.c}] Implements the height-balanced binary search tree (AVL) with single and double rotations used to store symbol records within each scope level, which was heavily inspired by IAL lectures.
+    \end{description}
 
 
     \section{AI Tools Disclosure}
