@@ -11,6 +11,11 @@
  *  - codegen_* functions generate whole language constructs (functions,
  *    calls, conditions, loops) from several instructions.
  *
+* AI usage: Claude (Anthropic) was used as an advisor while designing the
+ *   interface and as a helper to write the Doxygen comments in this file.
+ *   The declarations were written by the author.
+ *   Prompt: "add doxygen comments"
+ *
  * All output is buffered in memory. It is printed by codegen_program_finish()
  * or thrown away by codegen_abort().
  */
