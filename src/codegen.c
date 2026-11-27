@@ -3,6 +3,13 @@
  * @brief IFJcode26 code generator (buffered output, built-in functions).
  * @author <Petronela Slaninakova> <xslanip00>
  * project: IFJ26 Compiler
+ *
+ * AI usage: Claude (Anthropic) was used as an advisor and helper while
+ * writing this code: it suggested ideas, reviewed the code and adjusted
+ * some parts, which the author then checked and changed.
+ * Prompts: "is there any mistake in codegen?",
+ *          "check this code and add doxygen comments",
+ *          "where exactly is the mistake and how to fix it"
  */
 
 #include "codegen.h"
@@ -56,6 +63,7 @@ xrealloc (void *p, size_t n)
  * @brief Makes sure the buffer can take @p extra more bytes plus '\0'.
  * @param b      buffer to grow
  * @param extra  number of bytes about to be appended
+ * @note         AI prompt: "how to grow dynamic array capacity with realloc"
  */
 static void
 buf_reserve (Buf *b, size_t extra)
@@ -89,6 +97,7 @@ buf_add (Buf *b, const char *s, size_t n)
  * @param fmt  printf format string followed by its arguments
  * @note       Every generator function writes through this one; nothing
  *             reaches stdout until codegen_program_finish().
+ * @note       AI prompt: "safe dynamic string buffer in C"
  */
 static void
 emit (const char *fmt, ...)
@@ -104,7 +113,9 @@ emit (const char *fmt, ...)
       exit (99);
     }
   buf_reserve (cur, (size_t)n);
+  // cppcheck-suppress va_list_usedBeforeStarted
   vsnprintf (cur->data + cur->len, (size_t)n + 1, fmt, ap2);
+  // cppcheck-suppress va_list_usedBeforeStarted
   va_end (ap2);
   cur->len += (size_t)n;
 }
@@ -130,6 +141,7 @@ gen_header (void)
  * @param str  text to print (NULL prints nothing)
  * @note       Characters with code <= 32, '#' and backslash are written as
  *             a backslash followed by three decimal digits.
+ * @note       AI prompt: "C function to escape string characters to \000 format"
  */
 void
 print_escaped_string (const char *str)
@@ -840,6 +852,9 @@ codegen_program_start (void)
  *        and return the result in GF@%retval. subStr exits with code 40 on
  *        bad indexes; division by zero (57) and chr out of range (58) are
  *        reported by the interpreter itself.
+ * @note  AI prompts: "how to do 32-bit int overflow wrap-around in IFJcode26",
+ *                    "implement substr in IFJcode26 with index checks and exit 40",
+ *                    "how to check variable type at runtime in IFJcode26 for toStr and print"
  */
 void
 codegen_builtins (void)
@@ -1105,6 +1120,7 @@ codegen_builtins (void)
  * @param is_main    true for @main (label $$main, creates its own frame)
  * @note  The body is stored separately so that the DEFVARs of all locals
  *        can be printed in front of it in codegen_func_end().
+ * @note  AI prompt: "how to buffer function body in C so DEFVARs print at the start"
  */
 void
 codegen_func_start (const char *func_name, bool is_main)
@@ -1354,6 +1370,7 @@ codegen_var_name (char *dst, size_t size, const char *name, int scope_id)
  * @param is_builtin  true selects label $<name>, false selects $u_<name>
  * @pre   The arguments are on the data stack, first argument pushed first.
  * @post  The result is on top of the data stack.
+ * @note  AI prompt: "how to pop function arguments into TF@%arg in reverse order before CALL"
  */
 void
 codegen_call (const char *name, int argc, bool is_builtin)
@@ -1422,6 +1439,7 @@ codegen_discard (void)
 
 /**
  * @brief Converts the second value from the top (left operand) Int -> Double.
+ * @note  AI prompt: "how to convert second value on data stack from int to float"
  */
 void
 codegen_int2float_second (void)
