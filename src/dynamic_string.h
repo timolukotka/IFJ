@@ -28,10 +28,11 @@
 /**
  * @brief Dynamically allocated character buffer
  */
-typedef struct {
-    char *data;       // Pointer to null-terminated heap buffer
-    size_t length;    // Number of characters stored (excluding '\0')
-    size_t capacity;  // Total allocated capacity in bytes (including '\0')
+typedef struct
+{
+  char *data;      // Pointer to null-terminated heap buffer
+  size_t length;   // Number of characters stored (excluding '\0')
+  size_t capacity; // Total allocated capacity in bytes (including '\0')
 } DynamicString;
 
 /**
@@ -40,7 +41,7 @@ typedef struct {
  * @param ds Pointer to DynamicString to initialize.
  * @return 0 on success, 99 on allocation failure.
  */
-int ds_init(DynamicString *ds);
+int ds_init (DynamicString *ds);
 
 /**
  * @brief Appends a single character to the end of the DynamicString.
@@ -49,7 +50,7 @@ int ds_init(DynamicString *ds);
  * @param c Character to append.
  * @return 0 on success, 99 on reallocation failure.
  */
-int ds_append_char(DynamicString *ds, char c);
+int ds_append_char (DynamicString *ds, char c);
 
 /**
  * @brief Appends a null-terminated C-string to the end of the DynamicString.
@@ -58,29 +59,31 @@ int ds_append_char(DynamicString *ds, char c);
  * @param str Null-terminated C-string to append.
  * @return 0 on success, 99 on reallocation failure.
  */
-int ds_append_cstr(DynamicString *ds, const char *str);
+int ds_append_cstr (DynamicString *ds, const char *str);
 
 /**
- * @brief Resets the DynamicString length to 0 while keeping allocated capacity.
+ * @brief Resets the DynamicString length to 0 while keeping allocated
+ * capacity.
  *
  * @param ds Pointer to DynamicString to reset.
  */
-void ds_clear(DynamicString *ds);
+void ds_clear (DynamicString *ds);
 
 /**
  * @brief Transfers ownership of the underlying char* buffer to the caller
- * (e.g., Token.value.str_val) and resets the DynamicString to an uninitialized state.
+ * (e.g., Token.value.str_val) and resets the DynamicString to an uninitialized
+ * state.
  *
  * @param ds Pointer to DynamicString.
  * @return Pointer to the heap-allocated null-terminated string.
  */
-char *ds_take(DynamicString *ds);
+char *ds_take (DynamicString *ds);
 
 /**
  * @brief Frees the underlying buffer and zeroes the DynamicString structure.
  *
  * @param ds Pointer to DynamicString to free.
  */
-void ds_free(DynamicString *ds);
+void ds_free (DynamicString *ds);
 
 #endif // DYNAMIC_STRING_H
