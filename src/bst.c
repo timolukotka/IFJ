@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int safe_height(bst_node_t *root) // helper function for easier work with height and possible NULL ptrs
+static int safe_height(const bst_node_t *root) // helper function for easier work with height and possible NULL ptrs
 {
     if (root == NULL) return 0;
 

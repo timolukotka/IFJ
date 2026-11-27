@@ -7,7 +7,7 @@ static void init_stack(scope_stack_t *s)
     s->top = NULL;
 }
 
-static bool is_empty(scope_stack_t *s)
+static bool is_empty(const scope_stack_t *s)
 {
     return (s->top == NULL);
 }
