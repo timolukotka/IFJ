@@ -7,6 +7,7 @@
 \usepackage{fancyhdr}
 \usepackage{graphicx}
 \usepackage{float}
+\usepackage{amsmath}
 
 % Page numbering setup (starts on Page 1 after titlepage)
 \pagestyle{fancy}
@@ -130,14 +131,263 @@
         \label{fig:architecture}
     \end{figure}
 
-    \subsection{Lexical and Syntactic Analysis}
-
-    \subsection{Semantic Analysis and Symbol Table}
-
-    \subsection{Code Generation}
+    \begin{itemize}
+        \item Main upon start calls function \texttt{parse} from module \texttt{parser} which then processes input from \texttt{stdin} by requesting tokens from lexical analyzer \texttt{scanner.c} right away. Lexical analyzer is supported by \texttt{dynamic\_string.c}.
+        \item Parser uses precedence parser (\texttt{express.c}) to parse expression. If the syntax is valid, the structures are passed to \texttt{semantics.c}.
+        \item Semantic analyzer (\texttt{semantics.c}) checks declaration scopes, variable types and function signatures using module \texttt{symtable}. This symbol table uses a stack of AVL trees from module \texttt{bst}.
+        \item If the semantics are validated, then the structures are passed to \texttt{codegen.c} which generates the target \texttt{IFJcode26} instructions and prints them to \texttt{stdout}.
+        \item In the case of any failed checks, the compilation stops right away and returns a corresponding IFJ error exit code.
+    \end{itemize}
 
     \newpage
 
-    \section{Testing and Verification}
+    \subsection{Lexical and Syntactic Analysis}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.95\textwidth]{fsm.pdf}
+        \caption{Finite automaton of the lexical analyzer (\texttt{scanner.c}).}
+        \label{fig:fsm}
+    \end{figure}
+
+    \begin{itemize}
+        \item \textbf{Keyword recognition:} Identifiers and keywords share the same accepting state (\texttt{ID}); keywords are resolved afterward using a lookup table check.
+        \item \textbf{Lookahead rollback:} Transitions marked with \texttt{other} return extra read characters back to the input using \texttt{ungetc()}.
+        \item \textbf{Indentation and EOL handling:} Block indentation levels (\texttt{INDENT}/\texttt{DEDENT}) are tracked through an integer stack (\texttt{indent\_stack}) and parenthesis depth (\texttt{paren\_depth}) blocks \texttt{NEWLINE} tokens.
+    \end{itemize}
+
+    Syntactic analysis (excluding expression parsing) is based on a context-free LL(1) grammar and implemented using the recursive-descent method in \texttt{parser.c}/\texttt{parser.h}. Expression parsing is delegated to the bottom-up operator-precedence parser (\texttt{express.c}/\texttt{express.h}).
+
+    \subsubsection{Terminal Symbols}
+
+    Tokens from the scanner (\texttt{scanner.h}) are grouped into 28 terminal classes:
+    \begin{itemize}
+        \item \textbf{Keywords and annotations:} \texttt{import}, \texttt{@main}, \texttt{def}, \texttt{val}, \texttt{var}, \texttt{return}, \texttt{if}, \texttt{then}, \texttt{else}, \texttt{while}, \texttt{do}.
+        \item \textbf{\texttt{type}:} Data types \texttt{Int}, \texttt{Double}, \texttt{String}, \texttt{Unit}.
+        \item \textbf{\texttt{id}:} Identifier (in the prolog, the lexeme \texttt{ifj26} is additionally verified).
+        \item \textbf{\texttt{lit}:} Literals of type \texttt{Int}, \texttt{Double}, and \texttt{String} (the \texttt{()} literal of type \texttt{Unit} is formed by the tokens \texttt{(} and \texttt{)}).
+        \item \textbf{\texttt{op}:} Exclusively binary expression operators \texttt{+}, \texttt{/}, \texttt{<}, \texttt{<=}, \texttt{>}, \texttt{>=}, \texttt{==}, \texttt{!=} (the operators \texttt{-} and \texttt{*} are separated because \texttt{-} can also be unary and \texttt{*} is also used in the prolog \texttt{import ifj26.*}).
+        \item \textbf{Punctuation and structure:} \texttt{=}, \texttt{-}, \texttt{*}, \texttt{(}, \texttt{)}, \texttt{:}, \texttt{,}, \texttt{.}, \texttt{;}, \texttt{NL} (logical end of line), \texttt{INDENT}, \texttt{DEDENT}, \texttt{\$} (end of input \texttt{EOF}).
+    \end{itemize}
+
+    \subsubsection{LL(1) Grammar}
+
+    The starting non-terminal of the grammar is \texttt{<Program>}. The non-terminals \texttt{<Expr>}, \texttt{<ExprNoId>}, and \texttt{<ExprStmt>} represent the interface with the precedence analyzer (\texttt{PA}).
+
+    \begin{table}[htbp]
+        \centering
+        \footnotesize
+        \caption{LL(1) grammar rules for the IFJ26 language (Part 1)}
+        \begin{tabular}{r l c l}
+            \hline
+            \# & Non-terminal & & Right-hand side \\ \hline
+            1  & \texttt{<Program>}     & $\to$ & \texttt{<NlStar> <Prolog> <AfterProlog> \$} \\
+            2  & \texttt{<Prolog>}      & $\to$ & \texttt{import id . *} \\
+            3  & \texttt{<AfterProlog>} & $\to$ & \texttt{NL <TopList>} \\
+            4  & \texttt{<AfterProlog>} & $\to$ & $\varepsilon$ \\
+            5  & \texttt{<TopList>}     & $\to$ & \texttt{NL <TopList>} \\
+            6  & \texttt{<TopList>}     & $\to$ & \texttt{@main <NlStar> def <FuncTail>} \\
+            7  & \texttt{<TopList>}     & $\to$ & \texttt{def <FuncTail>} \\
+            8  & \texttt{<TopList>}     & $\to$ & $\varepsilon$ \\
+            9  & \texttt{<FuncTail>}    & $\to$ & \texttt{id ( <Params> ) <TypeOpt> = <FuncBody>} \\
+            10 & \texttt{<Params>}      & $\to$ & \texttt{id : type <ParamsNext>} \\
+            11 & \texttt{<Params>}      & $\to$ & $\varepsilon$ \\
+            12 & \texttt{<ParamsNext>}  & $\to$ & \texttt{, <ParamsAfter>} \\
+            13 & \texttt{<ParamsNext>}  & $\to$ & $\varepsilon$ \\
+            14 & \texttt{<ParamsAfter>} & $\to$ & \texttt{id : type <ParamsNext>} \\
+            15 & \texttt{<ParamsAfter>} & $\to$ & $\varepsilon$ \\
+            16 & \texttt{<TypeOpt>}     & $\to$ & \texttt{: type} \\
+            17 & \texttt{<TypeOpt>}     & $\to$ & $\varepsilon$ \\
+            18 & \texttt{<FuncBody>}    & $\to$ & \texttt{NL <NlStar> <Block> <TopList>} \\
+            19 & \texttt{<FuncBody>}    & $\to$ & \texttt{<Rhs> <AfterSingle>} \\
+            20 & \texttt{<AfterSingle>} & $\to$ & \texttt{NL <TopList>} \\
+            21 & \texttt{<AfterSingle>} & $\to$ & $\varepsilon$ \\
+            22 & \texttt{<Block>}       & $\to$ & \texttt{INDENT <NlStar> <BlockItem> DEDENT} \\
+            23 & \texttt{<BlockItem>}   & $\to$ & \texttt{<CtrlStmt> <NlStar> <BlockNext>} \\
+            24 & \texttt{<BlockItem>}   & $\to$ & \texttt{<SimpleStmt> <AfterSimple>} \\
+            25 & \texttt{<BlockNext>}   & $\to$ & \texttt{<BlockItem>} \\
+            26 & \texttt{<BlockNext>}   & $\to$ & $\varepsilon$ \\
+            27 & \texttt{<AfterSimple>} & $\to$ & \texttt{; <AfterSemi>} \\
+            28 & \texttt{<AfterSimple>} & $\to$ & \texttt{NL <NlStar> <BlockNext>} \\
+            29 & \texttt{<AfterSimple>} & $\to$ & $\varepsilon$ \\
+            30 & \texttt{<AfterSemi>}   & $\to$ & \texttt{NL <NlStar> <BlockNext>} \\
+            31 & \texttt{<AfterSemi>}   & $\to$ & \texttt{<BlockItem>} \\
+            32 & \texttt{<AfterSemi>}   & $\to$ & $\varepsilon$ \\ \hline
+        \end{tabular}
+    \end{table}
+
+    \begin{table}[htbp]
+        \centering
+        \footnotesize
+        \caption{LL(1) grammar rules for the IFJ26 language (Part 2)}
+        \begin{tabular}{r l c l}
+            \hline
+            \# & Non-terminal & & Right-hand side \\ \hline
+            33 & \texttt{<CtrlStmt>}    & $\to$ & \texttt{if <Expr> then NL <NlStar> <Block> <NlStar> else NL <NlStar> <Block>} \\
+            34 & \texttt{<CtrlStmt>}    & $\to$ & \texttt{while <Expr> do NL <NlStar> <Block>} \\
+            35 & \texttt{<SimpleStmt>}  & $\to$ & \texttt{val id <TypeOpt> = <Rhs>} \\
+            36 & \texttt{<SimpleStmt>}  & $\to$ & \texttt{var id <TypeOpt> = <Rhs>} \\
+            37 & \texttt{<SimpleStmt>}  & $\to$ & \texttt{return <RetOpt>} \\
+            38 & \texttt{<SimpleStmt>}  & $\to$ & \texttt{id <StmtId>} \\
+            39 & \texttt{<SimpleStmt>}  & $\to$ & \texttt{<ExprStmt>} \\
+            40 & \texttt{<RetOpt>}      & $\to$ & \texttt{<Rhs>} \\
+            41 & \texttt{<RetOpt>}      & $\to$ & $\varepsilon$ \\
+            42 & \texttt{<StmtId>}      & $\to$ & \texttt{= <Rhs>} \\
+            43 & \texttt{<StmtId>}      & $\to$ & \texttt{( <Args> )} \\
+            44 & \texttt{<StmtId>}      & $\to$ & \texttt{<ExprTail>} \\
+            45 & \texttt{<Rhs>}         & $\to$ & \texttt{id <RhsId>} \\
+            46 & \texttt{<Rhs>}         & $\to$ & \texttt{<ExprNoId>} \\
+            47 & \texttt{<RhsId>}       & $\to$ & \texttt{( <Args> )} \\
+            48 & \texttt{<RhsId>}       & $\to$ & \texttt{<ExprTail>} \\
+            49 & \texttt{<Args>}        & $\to$ & \texttt{<Term> <ArgsNext>} \\
+            50 & \texttt{<Args>}        & $\to$ & $\varepsilon$ \\
+            51 & \texttt{<ArgsNext>}    & $\to$ & \texttt{, <ArgsAfter>} \\
+            52 & \texttt{<ArgsNext>}    & $\to$ & $\varepsilon$ \\
+            53 & \texttt{<ArgsAfter>}   & $\to$ & \texttt{<Term> <ArgsNext>} \\
+            54 & \texttt{<ArgsAfter>}   & $\to$ & $\varepsilon$ \\
+            55 & \texttt{<Term>}        & $\to$ & \texttt{id} \\
+            56 & \texttt{<Term>}        & $\to$ & \texttt{lit} \\
+            57 & \texttt{<Term>}        & $\to$ & \texttt{( )} \\
+            58 & \texttt{<NlStar>}      & $\to$ & \texttt{NL <NlStar>} \\
+            59 & \texttt{<NlStar>}      & $\to$ & $\varepsilon$ \\
+            60 & \texttt{<ExprTail>}    & $\to$ & \texttt{* <Expr>} \\
+            61 & \texttt{<ExprTail>}    & $\to$ & \texttt{- <Expr>} \\
+            62 & \texttt{<ExprTail>}    & $\to$ & \texttt{op <Expr>} \\
+            63 & \texttt{<ExprTail>}    & $\to$ & $\varepsilon$ \\ \hline
+        \end{tabular}
+    \end{table}
+
+    \noindent\textbf{Implementation notes:}
+    \begin{itemize}
+        \item In the LL(1) grammar, a leading identifier \texttt{id} in \texttt{<SimpleStmt>} and \texttt{<Rhs>} is left-factored via \texttt{<StmtId>} and \texttt{<RhsId>}. In \texttt{parser.c}, \texttt{parse\_id\_statement()} consumes the identifier into a temporary string and inspects the following token (\texttt{current\_token}) to discern between assignment (\texttt{=}), function call (\texttt{(}), identifier (\texttt{NL}), or arithmetic expression.
+        \item The non-terminals \texttt{<Expr>}, \texttt{<ExprNoId>}, and \texttt{<ExprStmt>} correspond to calls to the precedence analyzer (\texttt{parse\_expression()} in \texttt{express.c}), where \texttt{is\_statement\_start()} in \texttt{parser.c} disallows unary \texttt{-} at the start of a standalone expression statement. Relational conditions in \texttt{if} and \texttt{while} statements are handled by \texttt{parse\_condition()} in \texttt{parser.c}.
+    \end{itemize}
+
+    \subsubsection{LL(1) Parsing Table}
+
+    Empty cells in the tables denote a syntax error (exit code 2). The symbol \texttt{PA} denotes processing by precedence analyzer.
+
+    \begin{table}[htbp]
+        \centering
+        \caption{LL(1) parsing table (Part 1: keywords, types, identifier, and literals)}
+        \resizebox{\textwidth}{!}{%
+            \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+                \hline
+                Non-terminal & \texttt{import} & \texttt{@main} & \texttt{def} & \texttt{val} & \texttt{var} & \texttt{return} & \texttt{if} & \texttt{then} & \texttt{else} & \texttt{while} & \texttt{do} & \texttt{type} & \texttt{id} & \texttt{lit} \\ \hline\hline
+                \texttt{<Program>} & 1 &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Prolog>} & 2 &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<AfterProlog>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<TopList>} &  & 6 & 7 &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<FuncTail>} &  &  &  &  &  &  &  &  &  &  &  &  & 9 &  \\ \hline
+                \texttt{<Params>} &  &  &  &  &  &  &  &  &  &  &  &  & 10 &  \\ \hline
+                \texttt{<ParamsNext>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ParamsAfter>} &  &  &  &  &  &  &  &  &  &  &  &  & 14 &  \\ \hline
+                \texttt{<TypeOpt>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<FuncBody>} &  &  &  &  &  &  &  &  &  &  &  &  & 19 & 19 \\ \hline
+                \texttt{<AfterSingle>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Block>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<BlockItem>} &  &  &  & 24 & 24 & 24 & 23 &  &  & 23 &  &  & 24 & 24 \\ \hline
+                \texttt{<BlockNext>} &  &  &  & 25 & 25 & 25 & 25 &  &  & 25 &  &  & 25 & 25 \\ \hline
+                \texttt{<AfterSimple>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<AfterSemi>} &  &  &  & 31 & 31 & 31 & 31 &  &  & 31 &  &  & 31 & 31 \\ \hline
+                \texttt{<CtrlStmt>} &  &  &  &  &  &  & 33 &  &  & 34 &  &  &  &  \\ \hline
+                \texttt{<SimpleStmt>} &  &  &  & 35 & 36 & 37 &  &  &  &  &  &  & 38 & 39 \\ \hline
+                \texttt{<RetOpt>} &  &  &  &  &  &  &  &  &  &  &  &  & 40 & 40 \\ \hline
+                \texttt{<StmtId>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Rhs>} &  &  &  &  &  &  &  &  &  &  &  &  & 45 & 46 \\ \hline
+                \texttt{<RhsId>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Args>} &  &  &  &  &  &  &  &  &  &  &  &  & 49 & 49 \\ \hline
+                \texttt{<ArgsNext>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ArgsAfter>} &  &  &  &  &  &  &  &  &  &  &  &  & 53 & 53 \\ \hline
+                \texttt{<Term>} &  &  &  &  &  &  &  &  &  &  &  &  & 55 & 56 \\ \hline
+                \texttt{<NlStar>} & 59 & 59 & 59 & 59 & 59 & 59 & 59 &  & 59 & 59 &  &  & 59 & 59 \\ \hline
+                \texttt{<ExprTail>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Expr>} &  &  &  &  &  &  &  &  &  &  &  &  & PA & PA \\ \hline
+                \texttt{<ExprNoId>} &  &  &  &  &  &  &  &  &  &  &  &  &  & PA \\ \hline
+                \texttt{<ExprStmt>} &  &  &  &  &  &  &  &  &  &  &  &  &  & PA \\ \hline
+            \end{tabular}%
+        }
+    \end{table}
+
+    \begin{table}[htbp]
+        \centering
+        \caption{LL(1) parsing table (Part 2: operators, punctuation, blocks, and end of input)}
+        \resizebox{\textwidth}{!}{%
+            \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|c|c|c|c|c|}
+                \hline
+                Non-terminal & \texttt{=} & \texttt{-} & \texttt{*} & \texttt{op} & \texttt{(} & \texttt{)} & \texttt{:} & \texttt{,} & \texttt{.} & \texttt{;} & \texttt{NL} & \texttt{INDENT} & \texttt{DEDENT} & \texttt{\$} \\ \hline\hline
+                \texttt{<Program>} &  &  &  &  &  &  &  &  &  &  & 1 &  &  &  \\ \hline
+                \texttt{<Prolog>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<AfterProlog>} &  &  &  &  &  &  &  &  &  &  & 3 &  &  & 4 \\ \hline
+                \texttt{<TopList>} &  &  &  &  &  &  &  &  &  &  & 5 &  &  & 8 \\ \hline
+                \texttt{<FuncTail>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Params>} &  &  &  &  &  & 11 &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ParamsNext>} &  &  &  &  &  & 13 &  & 12 &  &  &  &  &  &  \\ \hline
+                \texttt{<ParamsAfter>} &  &  &  &  &  & 15 &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<TypeOpt>} & 17 &  &  &  &  &  & 16 &  &  &  &  &  &  &  \\ \hline
+                \texttt{<FuncBody>} &  & 19 &  &  & 19 &  &  &  &  &  & 18 &  &  &  \\ \hline
+                \texttt{<AfterSingle>} &  &  &  &  &  &  &  &  &  &  & 20 &  &  & 21 \\ \hline
+                \texttt{<Block>} &  &  &  &  &  &  &  &  &  &  &  & 22 &  &  \\ \hline
+                \texttt{<BlockItem>} &  &  &  &  & 24 &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<BlockNext>} &  &  &  &  & 25 &  &  &  &  &  &  &  & 26 &  \\ \hline
+                \texttt{<AfterSimple>} &  &  &  &  &  &  &  &  &  & 27 & 28 &  & 29 &  \\ \hline
+                \texttt{<AfterSemi>} &  &  &  &  & 31 &  &  &  &  &  & 30 &  & 32 &  \\ \hline
+                \texttt{<CtrlStmt>} &  &  &  &  &  &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<SimpleStmt>} &  &  &  &  & 39 &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<RetOpt>} &  & 40 &  &  & 40 &  &  &  &  & 41 & 41 &  & 41 &  \\ \hline
+                \texttt{<StmtId>} & 42 & 44 & 44 & 44 & 43 &  &  &  &  & 44 & 44 &  & 44 &  \\ \hline
+                \texttt{<Rhs>} &  & 46 &  &  & 46 &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<RhsId>} &  & 48 & 48 & 48 & 47 &  &  &  &  & 48 & 48 &  & 48 & 48 \\ \hline
+                \texttt{<Args>} &  &  &  &  & 49 & 50 &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ArgsNext>} &  &  &  &  &  & 52 &  & 51 &  &  &  &  &  &  \\ \hline
+                \texttt{<ArgsAfter>} &  &  &  &  & 53 & 54 &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<Term>} &  &  &  &  & 57 &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<NlStar>} &  &  &  &  & 59 &  &  &  &  &  & 58 & 59 & 59 &  \\ \hline
+                \texttt{<ExprTail>} &  & 61 & 60 & 62 &  &  &  &  &  & 63 & 63 &  & 63 & 63 \\ \hline
+                \texttt{<Expr>} &  & PA &  &  & PA &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ExprNoId>} &  & PA &  &  & PA &  &  &  &  &  &  &  &  &  \\ \hline
+                \texttt{<ExprStmt>} &  &  &  &  & PA &  &  &  &  &  &  &  &  &  \\ \hline
+            \end{tabular}%
+        }
+    \end{table}
+
+    \subsubsection{Precedence Table}
+
+    Expression parsing in \texttt{express.c} uses a bottom-up operator-precedence parser driven by the 9$\times$9 precedence matrix in Table~\ref{tab:precedence}, where rows represent the topmost terminal on the parser stack and columns represent the incoming lookahead token.
+
+    \begin{table}[htbp]
+        \centering
+        \small
+        \setlength{\tabcolsep}{5pt}
+        \renewcommand{\arraystretch}{1.2}
+        \begin{tabular}{|l|c|c|c|c|c|c|c|c|c|}
+            \hline
+            & \texttt{u-} & \texttt{* /} & \texttt{+ -} & \texttt{< <= > >=} & \texttt{== !=} & \texttt{(} & \texttt{)} & \texttt{i} & \texttt{\$} \\
+            \hline
+            \texttt{u-}          & $<$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\ \hline
+            \texttt{* /}         & $<$ & $>$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\ \hline
+            \texttt{+ -}         & $<$ & $<$ & $>$ & $>$ & $>$ & $<$ & $>$ & $<$ & $>$ \\ \hline
+            \texttt{< <= > >=}   & $<$ & $<$ & $<$ &     &     & $<$ & $>$ & $<$ & $>$ \\ \hline
+            \texttt{== !=}       & $<$ & $<$ & $<$ &     &     & $<$ & $>$ & $<$ & $>$ \\ \hline
+            \texttt{(}           & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ & $=$ & $<$ &     \\ \hline
+            \texttt{)}           &     & $>$ & $>$ & $>$ & $>$ &     & $>$ &     & $>$ \\ \hline
+            \texttt{i}           &     & $>$ & $>$ & $>$ & $>$ &     & $>$ &     & $>$ \\ \hline
+            \texttt{\$}          & $<$ & $<$ & $<$ & $<$ & $<$ & $<$ &     & $<$ & \textit{OK} \\ \hline
+        \end{tabular}
+        \caption{Operator-precedence table for expression parsing (\texttt{u-} denotes unary minus, \texttt{i} denotes an identifier or an \texttt{Int}, \texttt{Double}, or \texttt{String} literal; an empty cell indicates a syntax error and \textit{OK} indicates successful completion).}
+        \label{tab:precedence}
+    \end{table}
+
+    \clearpage
+
+    \subsection{Code Generation}
+
+    \subsection{Module Overview}
+
+    \section{AI Tools Disclosure}
+
+    \begin{thebibliography}{9}
+
+    \end{thebibliography}
 
 \end{document}
