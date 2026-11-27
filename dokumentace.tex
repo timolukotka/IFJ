@@ -85,7 +85,7 @@
 
     \subsection{Petronela Slanináková (xslanip00)}
     \begin{itemize}
-        \item Code generation (\texttt{codegen}).
+        \item Code generation (\texttt{codegen}) and Memory leak prevention using \texttt{Valgrind}.
         \item Build configuration through \texttt{Makefile}.
     \end{itemize}
 
@@ -96,6 +96,27 @@
     \end{itemize}
 
     \newpage
+
+% Page 2
+    \section{Development Workflow, Testing, and Code Formatting}
+
+    \subsection{Team Collaboration and Git Workflow}
+    \begin{itemize}
+        \item \textbf{Version Control:} We used GitHub with standard branching method to keep the main branch safe.
+        \item \textbf{Pull Requests and Code Review:} We have seen 35 closed Pull Requests so far and have always tried to have at least 1 other team member to do code review and approve any proposed code changes.
+        \item \textbf{Communication:} We used Instagram and Discord as our primary communication channels for both time sensitive responses and long code sharing sessions respectively. The most communication happened at the begining while distributing work among the team and later fixing bugs (usually two team members at a time).
+    \end{itemize}
+
+    \subsection{Testing Strategy}
+    \begin{itemize}
+        \item \textbf{Testing:} Some of us used unit tests later joined by a module test, some have only used a few test cases and used debugging (+ \texttt{Valgrind}) to test their code. Finaly, we used AI to create a test suite for the whole compiler's abilities. Even though we reviewed our team members' code making PRs, we used AI to scout for mistakes in our code as well.
+        \item \textbf{Memory and Static Analysis:} Probably the biggest source of mistakes in our code would be ultimately traced to either memory leaks or pointer logic. Our team member Petronela also prepared a test\_suite to check for memory leaks in our modules.
+    \end{itemize}
+
+    \subsection{Code Formatting}
+    \begin{itemize}
+        \item \textbf{Formatter and Style:} We used \texttt{clang-format} based on the GNU style preset. Our indent is only 2 spaces for a more concise view.
+    \end{itemize}
 
 % TODO
     \section{Architecture and Design}
